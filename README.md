@@ -309,10 +309,51 @@ repository requires the `lifecycle-verify` GitHub Actions job, which runs
 `./scripts/verify` on pull requests targeting `develop`; it does not add an
 independent review requirement. The user's explicit candidate approval
 authorizes integration but does not bypass GitHub-required reviews or other
-protections. This configuration is enforced by the CLI; it does not itself
-configure GitHub branch protection. The workflow and check name still need
-verification in a real pull request. If a required GitHub review is not yet
-available, integration stops; use `resume` after it is satisfied.
+protections. The workflow and check name still need verification in a real
+pull request.
+
+### Repository branch protection
+
+The required protection mechanism for Robe Land's integration branches is
+repository-level GitHub rulesets or classic branch protection. The baseline is
+a pull request, resolved conversations, no force pushes or deletion, no
+independent reviewer approvals, and no bypass actors. Require each branch's
+existing applicable CI checks; do not add workflows or aggregate jobs as part
+of this policy.
+
+Each lifecycle configuration must list every existing `main`, `master`, and
+`develop` branch in `branch_protection.branches`, mapping it to the CI contexts
+that apply to that branch. The configured base's list must match `required_ci`.
+The verifier compares this map against GitHub's paginated branch listing so
+omitted and stale branch entries fail closed.
+For example:
+
+```json
+{
+"branch_protection": {
+  "branches": {
+    "develop": ["lifecycle-verify"],
+    "main": []
+  }
+}
+}
+```
+
+Run `eng-lifecycle verify-protection --repo .` during repository onboarding.
+The lifecycle integration command repeats the check before pushing and before
+merging. It checks all configured branches, detects conflicting classic
+protections and active rulesets, and fails closed when policy or GitHub state
+cannot be verified. See the
+[branch protection policy](docs/decisions/branch-protection-policy.md).
+
+GitHub Free does not support branch protection for private repositories. The
+private `quick-platypus-snore` repository is an explicit enforcement exception
+until the organization plan changes. A private-repository lifecycle
+configuration may use
+`{"branch_protection": {"exception": "github-free-private"}}`. The CLI
+reports that state as an exception, never as compliant; the exception is
+honored only when GitHub confirms the repository is private and returns the
+specific plan restriction.
 
 The remote base must remain an ancestor of the approved candidate. Local base
 divergence, changed approval bindings, conflicting PRs, and changed branch

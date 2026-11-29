@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from time import monotonic, sleep
 from typing import Iterator
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from .approval import read_json
 from .cli import (
@@ -113,6 +113,330 @@ def policy(config: LifecycleConfig) -> tuple[list[str], bool]:
     if config.merge_strategy != "merge":
         raise LifecycleError("Automatic integration currently supports merge commits only")
     return required, review
+
+
+def _branch_protection_exception(
+    root: Path,
+    host: str,
+    owner: str,
+    name: str,
+    config: LifecycleConfig,
+    branch: str,
+    error: LifecycleError,
+) -> dict[str, object] | None:
+    if (
+        config.branch_protection_exception != "github-free-private"
+        or "Upgrade to GitHub Pro or make this repository public" not in str(error)
+    ):
+        return None
+    metadata = gh_json(
+        root, ["api", "--hostname", host, f"repos/{owner}/{name}"]
+    )
+    if not isinstance(metadata, dict) or metadata.get("private") is not True:
+        raise LifecycleError(
+            "The GitHub Free protection exception requires a confirmed private repository"
+        )
+    return {
+        "branch": branch,
+        "status": "exception",
+        "reason": "GitHub Free does not support branch protection for private repositories",
+    }
+
+
+def _check_names(value: object, field: str) -> set[str]:
+    if not isinstance(value, list) or not all(
+        isinstance(item, str) and item for item in value
+    ):
+        raise LifecycleError(f"Invalid branch protection {field}")
+    return set(value)
+
+
+def _ruleset_ids(
+    rules: list[object], root: Path, host: str, owner: str, name: str
+) -> list[int]:
+    identifiers: set[int] = set()
+    for rule in rules:
+        if not isinstance(rule, dict):
+            raise LifecycleError("Invalid active branch rule")
+        identifier = rule.get("ruleset_id")
+        if type(identifier) is not int or identifier < 1:
+            raise LifecycleError("Invalid branch ruleset identifier")
+        if rule.get("ruleset_source_type") != "Repository":
+            raise LifecycleError(
+                "Branch policy must be enforced by repository-level rulesets"
+            )
+        identifiers.add(identifier)
+    for identifier in sorted(identifiers):
+        ruleset = gh_json(
+            root,
+            [
+                "api", "--hostname", host,
+                f"repos/{owner}/{name}/rulesets/{identifier}",
+            ],
+        )
+        if not isinstance(ruleset, dict) or ruleset.get("enforcement") != "active":
+            raise LifecycleError("An applicable repository ruleset is not active")
+        bypass_actors = ruleset.get("bypass_actors")
+        if not isinstance(bypass_actors, list):
+            raise LifecycleError("Applicable ruleset bypass actors cannot be verified")
+        if bypass_actors:
+            raise LifecycleError("Applicable ruleset has bypass actors")
+    return sorted(identifiers)
+
+
+def _existing_integration_branches(
+    root: Path, host: str, owner: str, name: str
+) -> set[str]:
+    pages = gh_json(
+        root,
+        [
+            "api", "--hostname", host, "--paginate", "--slurp",
+            f"repos/{owner}/{name}/branches?per_page=100",
+        ],
+    )
+    if not isinstance(pages, list) or any(not isinstance(page, list) for page in pages):
+        raise LifecycleError("Invalid repository branches response")
+    names: set[str] = set()
+    for page in pages:
+        for branch in page:
+            if not isinstance(branch, dict) or not isinstance(branch.get("name"), str):
+                raise LifecycleError("Invalid repository branch entry")
+            if branch["name"] in ("main", "master", "develop"):
+                names.add(branch["name"])
+    return names
+
+
+def verify_branch_protection(
+    root: Path,
+    identity: tuple[str, str, str],
+    config: LifecycleConfig,
+) -> dict[str, object]:
+    host, owner, name = identity
+    section = config.raw.get("branch_protection")
+    if not isinstance(section, dict) or (
+        "branches" not in section
+        and config.branch_protection_exception != "github-free-private"
+    ):
+        raise LifecycleError(
+            "branch_protection.branches must explicitly list all existing "
+            "main, master, and develop branches"
+        )
+    existing_branches = _existing_integration_branches(root, host, owner, name)
+    if not existing_branches:
+        raise LifecycleError("Repository has no main, master, or develop branch")
+    exception_only = not isinstance(section.get("branches"), dict)
+    configured_branches = set(config.protected_branches)
+    if exception_only:
+        branches_to_check = {branch: [] for branch in existing_branches}
+    elif configured_branches != existing_branches:
+        missing = sorted(existing_branches - configured_branches)
+        stale = sorted(configured_branches - existing_branches)
+        details = []
+        if missing:
+            details.append("missing: " + ", ".join(missing))
+        if stale:
+            details.append("not present in repository: " + ", ".join(stale))
+        raise LifecycleError(
+            "branch_protection.branches must exactly cover existing integration "
+            "branches (" + "; ".join(details) + ")"
+        )
+    else:
+        branches_to_check = config.protected_branches
+    branch_reports: list[dict[str, object]] = []
+    for branch, expected_checks in sorted(branches_to_check.items()):
+        encoded_branch = quote(branch, safe="")
+        try:
+            try:
+                protection = gh_json(
+                    root,
+                    [
+                        "api", "--hostname", host,
+                        f"repos/{owner}/{name}/branches/{encoded_branch}/protection",
+                    ],
+                )
+            except LifecycleError as error:
+                if "HTTP 404" in str(error):
+                    protection = None
+                else:
+                    exception = _branch_protection_exception(
+                        root, host, owner, name, config, branch, error
+                    )
+                    if exception is not None:
+                        branch_reports.append(exception)
+                        continue
+                    raise
+            active_rules = gh_json(
+                root,
+                [
+                    "api", "--hostname", host,
+                    f"repos/{owner}/{name}/rules/branches/{encoded_branch}",
+                ],
+            )
+        except LifecycleError as error:
+            exception = _branch_protection_exception(
+                root, host, owner, name, config, branch, error
+            )
+            if exception is not None:
+                branch_reports.append(exception)
+                continue
+            raise
+
+        if not isinstance(active_rules, list):
+            raise LifecycleError("Invalid active branch rules response")
+        ruleset_ids = _ruleset_ids(active_rules, root, host, owner, name)
+        required_checks: set[str] = set()
+        pull_request_required = False
+        conversation_resolution = False
+        force_pushes_blocked = False
+        deletion_blocked = False
+        approvals_required: list[int] = []
+        failures: list[str] = []
+
+        for rule in active_rules:
+            assert isinstance(rule, dict)
+            rule_type = rule.get("type")
+            parameters = rule.get("parameters", {})
+            if not isinstance(parameters, dict):
+                raise LifecycleError("Invalid active branch rule parameters")
+            if rule_type == "pull_request":
+                pull_request_required = True
+                approvals = parameters.get("required_approving_review_count")
+                if type(approvals) is not int or approvals < 0:
+                    raise LifecycleError("Invalid required review count in branch ruleset")
+                approvals_required.append(approvals)
+                if (
+                    parameters.get("require_code_owner_review") is True
+                    or parameters.get("require_last_push_approval") is True
+                    or parameters.get("require_extra_approval_for_unattributed_changes") is True
+                ):
+                    failures.append("independent approval requirement")
+                reviewers = parameters.get("required_reviewers", [])
+                if not isinstance(reviewers, list):
+                    raise LifecycleError("Invalid required reviewers in branch ruleset")
+                for item in reviewers:
+                    if not isinstance(item, dict) or type(
+                        item.get("minimum_approvals")
+                    ) is not int:
+                        raise LifecycleError("Invalid required reviewer in branch ruleset")
+                    if item["minimum_approvals"] > 0:
+                        failures.append("independent approval requirement")
+                conversation_resolution |= (
+                    parameters.get("required_review_thread_resolution") is True
+                )
+            elif rule_type == "required_status_checks":
+                checks = parameters.get("required_status_checks")
+                if not isinstance(checks, list):
+                    raise LifecycleError("Invalid required status checks in branch ruleset")
+                for check in checks:
+                    if not isinstance(check, dict) or not isinstance(
+                        check.get("context"), str
+                    ):
+                        raise LifecycleError("Invalid required status check in branch ruleset")
+                    required_checks.add(check["context"])
+            elif rule_type == "non_fast_forward":
+                force_pushes_blocked = True
+            elif rule_type == "deletion":
+                deletion_blocked = True
+
+        if protection is not None:
+            if not isinstance(protection, dict):
+                raise LifecycleError("Invalid branch protection response")
+            pull_reviews = protection.get("required_pull_request_reviews")
+            if pull_reviews is not None:
+                if not isinstance(pull_reviews, dict):
+                    raise LifecycleError("Invalid required pull request reviews")
+                pull_request_required = True
+                approvals = pull_reviews.get("required_approving_review_count")
+                if type(approvals) is not int or approvals < 0:
+                    raise LifecycleError("Invalid required review count in branch protection")
+                approvals_required.append(approvals)
+                if (
+                    pull_reviews.get("require_code_owner_reviews") is True
+                    or pull_reviews.get("require_last_push_approval") is True
+                ):
+                    failures.append("independent approval requirement")
+                allowances = pull_reviews.get("bypass_pull_request_allowances", {})
+                if not isinstance(allowances, dict):
+                    raise LifecycleError("Invalid branch protection bypass allowances")
+                if any(
+                    allowances.get(actor_type, [])
+                    for actor_type in ("users", "teams", "apps")
+                ):
+                    failures.append("bypass actors")
+
+            checks = protection.get("required_status_checks")
+            if checks is not None:
+                if not isinstance(checks, dict):
+                    raise LifecycleError("Invalid required status checks in branch protection")
+                required_checks |= _check_names(checks.get("contexts"), "contexts")
+                configured_checks = checks.get("checks", [])
+                if not isinstance(configured_checks, list):
+                    raise LifecycleError("Invalid required status checks in branch protection")
+                for check in configured_checks:
+                    if not isinstance(check, dict) or not isinstance(
+                        check.get("context"), str
+                    ):
+                        raise LifecycleError("Invalid required status check in branch protection")
+                    required_checks.add(check["context"])
+
+            conversation = protection.get("required_conversation_resolution")
+            conversation_resolution |= (
+                isinstance(conversation, dict) and conversation.get("enabled") is True
+            )
+            force = protection.get("allow_force_pushes")
+            force_pushes_blocked |= (
+                isinstance(force, dict) and force.get("enabled") is False
+            )
+            deletion = protection.get("allow_deletions")
+            deletion_blocked |= (
+                isinstance(deletion, dict) and deletion.get("enabled") is False
+            )
+            administrators = protection.get("enforce_admins")
+            if not isinstance(administrators, dict) or administrators.get("enabled") is not True:
+                failures.append("administrator bypass")
+
+        if not pull_request_required:
+            failures.append("pull requests are not required")
+        if any(approvals > 0 for approvals in approvals_required):
+            failures.append("independent reviewer approvals are required")
+        if not conversation_resolution:
+            failures.append("conversation resolution is not required")
+        if not set(expected_checks).issubset(required_checks):
+            missing = sorted(set(expected_checks) - required_checks)
+            failures.append("missing required CI checks: " + ", ".join(missing))
+        if not force_pushes_blocked:
+            failures.append("force pushes are not blocked")
+        if not deletion_blocked:
+            failures.append("branch deletion is not blocked")
+        if failures:
+            raise LifecycleError(
+                f"Branch protection is noncompliant for {branch}: "
+                + "; ".join(dict.fromkeys(failures))
+            )
+        branch_reports.append(
+            {
+                "branch": branch,
+                "status": "compliant",
+                "required_ci": sorted(expected_checks),
+                "ruleset_ids": ruleset_ids,
+            }
+        )
+
+    has_exception = any(report["status"] == "exception" for report in branch_reports)
+    if exception_only and (
+        not has_exception
+        or any(report["status"] != "exception" for report in branch_reports)
+    ):
+        raise LifecycleError(
+            "The GitHub Free/private exception requires a confirmed private "
+            "repository with the plan-specific protection restriction"
+        )
+    return {
+        "repository": f"{owner}/{name}",
+        "status": "exception" if has_exception else "compliant",
+        "compliant": not has_exception,
+        "branches": branch_reports,
+    }
 
 
 def approved_candidate(
@@ -732,6 +1056,7 @@ def integrate_locked(root: Path, branch: str, args: argparse.Namespace) -> int:
             return 0
         if pr.get("state") != "OPEN":
             raise LifecycleError("Existing pull request is not open")
+    protection_report = verify_branch_protection(root, identity, config)
     if current not in (branch, config.base):
         raise LifecycleError("Integration requires the feature or base branch")
     if current != branch or head_commit(root) != candidate:
@@ -780,6 +1105,8 @@ def integrate_locked(root: Path, branch: str, args: argparse.Namespace) -> int:
         raise LifecycleError("Origin repository changed during integration")
     if check_base(root, config, candidate) != base_oid:
         raise LifecycleError("Remote base changed during integration")
+    if verify_branch_protection(root, identity, config) != protection_report:
+        raise LifecycleError("Branch protection changed during integration")
     ensure_binding(root, branch, args, binding)
     gh(root, [
         "pr", "merge", str(number), "--repo", repository, "--merge",
@@ -796,5 +1123,6 @@ def integrate_locked(root: Path, branch: str, args: argparse.Namespace) -> int:
         "candidate_commit": candidate,
         "pr": number,
         "working_branch": working_branch,
+        "branch_protection": protection_report,
     }))
     return 0

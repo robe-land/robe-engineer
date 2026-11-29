@@ -720,6 +720,16 @@ def cmd_integrate(args: argparse.Namespace) -> int:
     return integrate(args)
 
 
+def cmd_verify_protection(args: argparse.Namespace) -> int:
+    from .integration import origin_repository, verify_branch_protection
+
+    root = repository_root(Path(args.repo))
+    config = load_config(root)
+    report = verify_branch_protection(root, origin_repository(root), config)
+    print(json_text(report))
+    return 1 if report["status"] == "exception" else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="eng-lifecycle")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -765,6 +775,10 @@ def build_parser() -> argparse.ArgumentParser:
     continue_feature.add_argument("--repo", default=".")
     continue_feature.add_argument("--feature", required=True)
     continue_feature.set_defaults(handler=cmd_continue)
+
+    verify_protection = sub.add_parser("verify-protection")
+    verify_protection.add_argument("--repo", default=".")
+    verify_protection.set_defaults(handler=cmd_verify_protection)
 
     architecture_review = sub.add_parser("architecture-review")
     architecture_review.add_argument("--repo", default=".")

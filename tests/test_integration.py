@@ -33,6 +33,31 @@ class FakeGitHub:
         self.review_commit: str | None = None
         self.review_state: str | None = "APPROVED"
         self.review_author = "reviewer"
+        self.branch_protection: dict[str, object] | None = {
+            "required_status_checks": {
+                "contexts": ["unit"],
+                "checks": [{"context": "unit", "app_id": -1}],
+            },
+            "enforce_admins": {"enabled": True},
+            "required_pull_request_reviews": {
+                "required_approving_review_count": 0,
+                "require_code_owner_reviews": False,
+                "require_last_push_approval": False,
+                "bypass_pull_request_allowances": {
+                    "users": [],
+                    "teams": [],
+                    "apps": [],
+                },
+            },
+            "required_conversation_resolution": {"enabled": True},
+            "allow_force_pushes": {"enabled": False},
+            "allow_deletions": {"enabled": False},
+        }
+        self.active_rules: list[dict[str, object]] = []
+        self.rulesets: dict[int, dict[str, object]] = {}
+        self.branches = [{"name": "develop"}]
+        self.private = False
+        self.github_free_restriction = False
 
     def create_pr(self) -> None:
         self.pr = {
@@ -56,6 +81,28 @@ class FakeGitHub:
         }
 
     def json_call(self, root: Path, args: list[str]) -> object:
+        if args and args[0] == "api" and args[1] != "graphql":
+            endpoint = args[-1]
+            if "/branches?" in endpoint:
+                return [self.branches]
+            if endpoint == "repos/example/repo":
+                return {"private": self.private}
+            if endpoint.endswith("/protection") and self.github_free_restriction:
+                raise LifecycleError(
+                    "GitHub command failed: Upgrade to GitHub Pro or make this "
+                    "repository public (HTTP 403)"
+                )
+            if endpoint.endswith("/protection"):
+                return self.branch_protection
+            if "/rules/branches/" in endpoint:
+                return self.active_rules
+            if "/rulesets/" in endpoint:
+                try:
+                    identifier = int(endpoint.rsplit("/", 1)[1])
+                except ValueError as error:
+                    raise AssertionError(args) from error
+                return self.rulesets[identifier]
+            raise AssertionError(args)
         if args[:2] == ["pr", "list"]:
             return [] if self.pr is None else [self.pr.copy()]
         if args[:2] == ["pr", "view"]:
@@ -85,7 +132,11 @@ class FakeGitHub:
         raise AssertionError(args)
 
     def command(self, root: Path, args: list[str]) -> str:
-        if args[:2] in (["pr", "list"], ["pr", "view"], ["api", "graphql"]):
+        if args[:2] == ["api", "graphql"]:
+            return json.dumps(self.json_call(root, args))
+        if args and args[0] == "api":
+            return json.dumps(self.json_call(root, args))
+        if args[:2] in (["pr", "list"], ["pr", "view"]):
             return json.dumps(self.json_call(root, args))
         if args[:2] == ["pr", "create"]:
             self.created += 1
@@ -126,6 +177,7 @@ class IntegrationTest(unittest.TestCase):
             "merge_strategy": "merge", "commit_gate": {"commands": []},
             "readiness_gate": {"commands": [["python3", "-c", "pass"]]},
             "integration_gate": {"commands": []}, "required_ci": ["unit"],
+            "branch_protection": {"branches": {"develop": ["unit"]}},
             "required_review": True, "special_authorization": ["database"],
         }
         (self.repo / ".github" / "lifecycle.json").write_text(json.dumps(config), encoding="utf-8")
@@ -186,6 +238,15 @@ class IntegrationTest(unittest.TestCase):
                 config.pop(key, None)
             else:
                 config[key] = value
+        if "required_ci" in changes and "branch_protection" not in changes:
+            branch_protection = config.get("branch_protection")
+            if isinstance(branch_protection, dict):
+                branches = branch_protection.get("branches")
+                if isinstance(branches, dict):
+                    required_ci = config.get("required_ci", [])
+                    branches[config["base"]] = (
+                        required_ci if isinstance(required_ci, list) else []
+                    )
         path.write_text(json.dumps(config), encoding="utf-8")
         git(self.repo, "add", ".github/lifecycle.json")
         git(self.repo, "commit", "-m", "Update integration policy")
@@ -228,6 +289,99 @@ class IntegrationTest(unittest.TestCase):
         self.assertEqual(self.working_branch(output), working_branch)
         self.assertEqual(self.fake.created, 1)
         self.assertEqual(self.fake.merged, 1)
+
+    def test_integration_blocks_when_base_branch_is_unprotected(self) -> None:
+        self.fake.branch_protection = None
+        self.approve()
+        result, output = self.call()
+        self.assertEqual(result, 2)
+        self.assertIn("Branch protection is noncompliant", output)
+        self.assertEqual(self.remote_feature(), "")
+        self.assertEqual(self.fake.created, 0)
+        self.assertEqual(self.fake.merged, 0)
+
+    def test_integration_requires_complete_branch_mapping(self) -> None:
+        self.fake.branches.append({"name": "main"})
+        self.approve()
+        result, output = self.call()
+        self.assertEqual(result, 2)
+        self.assertIn("must exactly cover existing integration branches", output)
+        self.assertEqual(self.remote_feature(), "")
+
+    def test_integration_requires_explicit_branch_mapping(self) -> None:
+        self.update_policy(branch_protection=None)
+        self.approve()
+        result, output = self.call()
+        self.assertEqual(result, 2)
+        self.assertIn("must explicitly list all existing", output)
+        self.assertEqual(self.remote_feature(), "")
+
+    def test_verify_protection_reports_private_free_exception(self) -> None:
+        self.update_policy(
+            branch_protection={"exception": "github-free-private"}
+        )
+        self.fake.private = True
+        self.fake.github_free_restriction = True
+        output = io.StringIO()
+        with redirect_stdout(output), redirect_stderr(output):
+            result = main(["verify-protection", "--repo", str(self.repo)])
+        self.assertEqual(result, 1)
+        self.assertIn('"status": "exception"', output.getvalue())
+
+        self.fake.private = False
+        output = io.StringIO()
+        with redirect_stdout(output), redirect_stderr(output):
+            result = main(["verify-protection", "--repo", str(self.repo)])
+        self.assertEqual(result, 2)
+        self.assertIn("confirmed private repository", output.getvalue())
+
+    def test_integration_blocks_required_approvals_and_missing_policy_checks(self) -> None:
+        assert self.fake.branch_protection is not None
+        reviews = self.fake.branch_protection["required_pull_request_reviews"]
+        assert isinstance(reviews, dict)
+        reviews["required_approving_review_count"] = 1
+        self.approve()
+        result, output = self.call()
+        self.assertEqual(result, 2)
+        self.assertIn("independent reviewer approvals", output)
+        self.assertEqual(self.remote_feature(), "")
+
+        assert self.fake.branch_protection is not None
+        self.fake.branch_protection["required_pull_request_reviews"] = {
+            "required_approving_review_count": 0,
+            "require_code_owner_reviews": False,
+            "require_last_push_approval": False,
+        }
+        self.fake.branch_protection["required_status_checks"] = {
+            "contexts": [],
+            "checks": [],
+        }
+        result, output = self.call()
+        self.assertEqual(result, 2)
+        self.assertIn("missing required CI checks", output)
+        self.assertEqual(self.remote_feature(), "")
+
+    def test_integration_blocks_ruleset_bypass_actors(self) -> None:
+        self.fake.active_rules = [
+            {
+                "type": "pull_request",
+                "ruleset_id": 14,
+                "ruleset_source_type": "Repository",
+                "parameters": {
+                    "required_approving_review_count": 0,
+                    "required_review_thread_resolution": True,
+                },
+            }
+        ]
+        self.fake.rulesets[14] = {
+            "enforcement": "active",
+            "bypass_actors": [{"actor_type": "RepositoryRole"}],
+        }
+        self.approve()
+        result, output = self.call()
+        self.assertEqual(result, 2)
+        self.assertIn("ruleset has bypass actors", output)
+        self.assertEqual(self.remote_feature(), "")
 
     def test_resume_after_working_branch_creation_interruption_reuses_branch(self) -> None:
         self.approve()
