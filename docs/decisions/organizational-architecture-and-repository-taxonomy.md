@@ -19,6 +19,12 @@ repository or change that accepted ownership decision.
 
 ## Decision
 
+The [Robe Land ecosystem architecture overview](../architecture/robe-land-ecosystem.md)
+is the canonical conceptual view of product and capability relationships.
+This ADR remains authoritative for repository taxonomy and ownership
+conventions; the overview illustrates those conventions without creating
+repository or deployment requirements.
+
 ### Logical layers and repository names
 
 The following naming convention applies to all new and existing repositories.

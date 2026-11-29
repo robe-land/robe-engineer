@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 940" role="img" aria-labelledby="title description">
+  <title id="title">Robe Land ecosystem architecture</title>
+  <desc id="description">Four vertical layers. Mailflow UI feeds the Mailflow application, which consumes shared communication services. Robecruit UI feeds the Robecruit application, which consumes shared communication and job services. Both service groups use shared Platform capabilities. There is no dependency from Robecruit to the Mailflow application.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L10,5 L0,10 z" fill="#454545"/>
+    </marker>
+    <style>
+      .layer { stroke-width: 1.5; rx: 18; }
+      .layer-name { font: 700 16px system-ui, sans-serif; letter-spacing: 2px; fill: #414141; }
+      .node-title { font: 700 21px system-ui, sans-serif; }
+      .node-body { font: 15px system-ui, sans-serif; }
+      .status { font: 700 12px system-ui, sans-serif; letter-spacing: .3px; }
+      .edge { fill: none; stroke: #454545; stroke-width: 2.4; marker-end: url(#arrow); }
+      .edge-label { font: 12px system-ui, sans-serif; fill: #414141; }
+    </style>
+  </defs>
+  <rect width="1200" height="940" fill="#ffffff"/>
+
+  <rect class="layer" x="30" y="34" width="1140" height="180" fill="#f9fcfb" stroke="#97cfc5"/>
+  <text class="layer-name" x="56" y="64">PRESENTATION</text>
+  <rect x="250" y="84" width="340" height="100" rx="14" fill="#d8f3ee" stroke="#087f72" stroke-width="2.5"/>
+  <text class="node-title" x="420" y="116" text-anchor="middle" fill="#123d39">Mailflow UI</text>
+  <text class="node-body" x="420" y="140" text-anchor="middle" fill="#123d39">Email management</text>
+  <text class="status" x="420" y="165" text-anchor="middle" fill="#087f72">INTENDED · NOT VERIFIED</text>
+  <rect x="700" y="84" width="340" height="100" rx="14" fill="#e7e5ff" stroke="#5145b8" stroke-width="2.5"/>
+  <text class="node-title" x="870" y="116" text-anchor="middle" fill="#27245b">Robecruit UI</text>
+  <text class="node-body" x="870" y="140" text-anchor="middle" fill="#27245b">Job search management</text>
+  <text class="status" x="870" y="165" text-anchor="middle" fill="#5145b8">PARTLY IMPLEMENTED</text>
+
+  <rect class="layer" x="30" y="234" width="1140" height="180" fill="#fbfbff" stroke="#aaa5e3"/>
+  <text class="layer-name" x="56" y="264">APPLICATION</text>
+  <path class="edge" d="M420 184 L420 278"/>
+  <path class="edge" d="M870 184 L870 278"/>
+  <rect x="250" y="284" width="340" height="106" rx="14" fill="#d8f3ee" stroke="#087f72" stroke-width="2.5"/>
+  <text class="node-title" x="420" y="315" text-anchor="middle" fill="#123d39">Mailflow</text>
+  <text class="node-body" x="420" y="339" text-anchor="middle" fill="#123d39">Email rules · automation</text>
+  <text class="node-body" x="420" y="359" text-anchor="middle" fill="#123d39">Account configuration</text>
+  <text class="status" x="420" y="380" text-anchor="middle" fill="#087f72">PARTLY IMPLEMENTED</text>
+  <rect x="700" y="284" width="340" height="106" rx="14" fill="#e7e5ff" stroke="#5145b8" stroke-width="2.5"/>
+  <text class="node-title" x="870" y="315" text-anchor="middle" fill="#27245b">Robecruit</text>
+  <text class="node-body" x="870" y="339" text-anchor="middle" fill="#27245b">Job-search orchestration</text>
+  <text class="node-body" x="870" y="359" text-anchor="middle" fill="#27245b">Candidate preferences</text>
+  <text class="status" x="870" y="380" text-anchor="middle" fill="#5145b8">PARTLY IMPLEMENTED</text>
+
+  <rect class="layer" x="30" y="434" width="1140" height="216" fill="#fafafa" stroke="#c9c9c9"/>
+  <text class="layer-name" x="56" y="464">SERVICE</text>
+  <path class="edge" d="M420 390 C420 430 405 445 405 480"/>
+  <path class="edge" d="M870 390 C870 430 600 445 600 480"/>
+  <path class="edge" d="M870 390 C870 430 920 445 920 480"/>
+  <rect x="210" y="486" width="390" height="132" rx="14" fill="#eeeeee" stroke="#666666" stroke-width="2.5"/>
+  <text class="node-title" x="405" y="516" text-anchor="middle" fill="#292929">Shared communication services</text>
+  <text class="node-body" x="405" y="542" text-anchor="middle" fill="#292929">Gmail · Outlook · iCloud</text>
+  <text class="node-body" x="405" y="565" text-anchor="middle" fill="#292929">Email persistence · classification · tagging</text>
+  <text class="status" x="405" y="594" text-anchor="middle" fill="#555555">PARTLY IMPLEMENTED / INTENDED</text>
+  <rect x="720" y="486" width="400" height="132" rx="14" fill="#eeeeee" stroke="#666666" stroke-width="2.5"/>
+  <text class="node-title" x="920" y="516" text-anchor="middle" fill="#292929">Job services</text>
+  <text class="node-body" x="920" y="542" text-anchor="middle" fill="#292929">Job-board ingestion · matching</text>
+  <text class="node-body" x="920" y="565" text-anchor="middle" fill="#292929">Job persistence · opportunity analysis</text>
+  <text class="status" x="920" y="594" text-anchor="middle" fill="#555555">PARTLY IMPLEMENTED / INTENDED</text>
+
+  <rect class="layer" x="30" y="670" width="1140" height="236" fill="#fffbef" stroke="#dfc176"/>
+  <text class="layer-name" x="56" y="700">PLATFORM</text>
+  <path class="edge" d="M405 618 C405 686 540 700 540 742"/>
+  <path class="edge" d="M920 618 C920 686 660 700 660 742"/>
+  <rect x="270" y="748" width="660" height="116" rx="14" fill="#fff0c2" stroke="#ad7400" stroke-width="2.5"/>
+  <text class="node-title" x="600" y="781" text-anchor="middle" fill="#563900">Shared Platform capabilities</text>
+  <text class="node-body" x="600" y="809" text-anchor="middle" fill="#563900">Messaging · observability · scheduling · infrastructure</text>
+  <text class="status" x="600" y="839" text-anchor="middle" fill="#8b5e00">PARTLY IMPLEMENTED / INTENDED</text>
+
+  <text class="edge-label" x="60" y="925">Solid arrows show logical consumption. Status labels describe evidence, not deployment or completeness.</text>
+</svg>

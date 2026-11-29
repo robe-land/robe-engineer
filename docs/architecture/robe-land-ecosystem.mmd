@@ -1,0 +1,44 @@
+flowchart TB
+  subgraph presentation["PRESENTATION"]
+    direction LR
+    mailflow_ui["Mailflow UI<br/>Email management<br/><b>Intended · not verified</b>"]
+    robecruit_ui["Robecruit UI<br/>Job search management<br/><b>Partly implemented</b>"]
+  end
+
+  subgraph application["APPLICATION"]
+    direction LR
+    mailflow_app["Mailflow<br/>Email rules, automation,<br/>account configuration<br/><b>Partly implemented</b>"]
+    robecruit_app["Robecruit<br/>Job-search orchestration,<br/>candidate preferences<br/><b>Partly implemented</b>"]
+  end
+
+  subgraph service["SERVICE"]
+    direction LR
+    communication["Shared communication services<br/>Gmail · Outlook · iCloud<br/>Email persistence · classification · tagging<br/><b>Partly implemented / intended</b>"]
+    jobs["Job services<br/>Job-board ingestion · matching<br/>Job persistence · opportunity analysis<br/><b>Partly implemented / intended</b>"]
+  end
+
+  subgraph platform["PLATFORM"]
+    direction LR
+    shared_platform["Shared messaging · observability<br/>scheduling · infrastructure<br/><b>Partly implemented / intended</b>"]
+  end
+
+  mailflow_ui --> mailflow_app
+  robecruit_ui --> robecruit_app
+  mailflow_app --> communication
+  robecruit_app --> communication
+  robecruit_app --> jobs
+  communication --> shared_platform
+  jobs --> shared_platform
+
+  classDef mailflow fill:#d8f3ee,stroke:#087f72,color:#123d39,stroke-width:2px;
+  classDef robecruit fill:#e7e5ff,stroke:#5145b8,color:#27245b,stroke-width:2px;
+  classDef shared fill:#eeeeee,stroke:#666666,color:#292929,stroke-width:2px;
+  classDef platformNode fill:#fff0c2,stroke:#ad7400,color:#563900,stroke-width:2px;
+  class mailflow_ui,mailflow_app mailflow;
+  class robecruit_ui,robecruit_app robecruit;
+  class communication,jobs shared;
+  class shared_platform platformNode;
+  style presentation fill:#f9fcfb,stroke:#97cfc5,stroke-width:1px;
+  style application fill:#fbfbff,stroke:#aaa5e3,stroke-width:1px;
+  style service fill:#fafafa,stroke:#c9c9c9,stroke-width:1px;
+  style platform fill:#fffbef,stroke:#dfc176,stroke-width:1px;
