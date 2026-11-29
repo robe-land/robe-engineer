@@ -29,6 +29,12 @@ verification. Invoke the entry point directly rather than assembling ad hoc
 shell commands, environment assignments, output redirection, or compound
 shell logic. Preserve command exit codes and report actual results.
 
+For repository onboarding and before integration, run
+`eng-lifecycle verify-protection --repo .`. Keep
+`.github/lifecycle.json`'s `branch_protection.branches` map aligned with every
+existing `main`, `master`, and `develop` branch and its applicable CI checks.
+Do not treat the documented GitHub Free/private exception as protected.
+
 Invoke lifecycle operations with `eng-lifecycle` from `PATH`, not an
 absolute or session-specific virtual-environment path. Follow the
 [developer setup](../README.md#engineering-lifecycle-cli-setup) to install

@@ -16,6 +16,12 @@
   "integration_gate": {
     "commands": []
   },
+  "branch_protection": {
+    "branches": {
+      "develop": ["lifecycle-verify"],
+      "main": []
+    }
+  },
   "required_ci": ["lifecycle-verify"],
   "required_review": false,
   "special_authorization": [

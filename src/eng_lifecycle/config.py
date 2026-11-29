@@ -34,6 +34,23 @@ class LifecycleConfig:
     def merge_strategy(self) -> str:
         return str(self.raw["merge_strategy"])
 
+    @property
+    def protected_branches(self) -> dict[str, list[str]]:
+        section = self.raw.get("branch_protection")
+        branches = section.get("branches") if isinstance(section, dict) else None
+        if not isinstance(branches, dict):
+            checks = self.raw.get("required_ci", [])
+            return {self.base: list(checks)}
+        return {name: list(checks) for name, checks in branches.items()}
+
+    @property
+    def branch_protection_exception(self) -> str | None:
+        section = self.raw.get("branch_protection")
+        if not isinstance(section, dict):
+            return None
+        exception = section.get("exception")
+        return exception if isinstance(exception, str) else None
+
     def gate_commands(self, gate: str) -> list[Check]:
         section = self.raw.get(gate)
         if not isinstance(section, dict):
@@ -120,6 +137,49 @@ def load_config(root: Path) -> LifecycleConfig:
             raise LifecycleError("required_ci must be an array of names")
     if "required_review" in raw and type(raw["required_review"]) is not bool:
         raise LifecycleError("required_review must be a boolean")
+    if "branch_protection" in raw:
+        section = raw["branch_protection"]
+        if not isinstance(section, dict) or set(section) - {"branches", "exception"}:
+            raise LifecycleError(
+                "branch_protection must contain only branches and exception"
+            )
+        branches = section.get("branches")
+        if branches is not None:
+            if not isinstance(branches, dict) or not branches:
+                raise LifecycleError("branch_protection.branches must be a non-empty object")
+            for name, checks in branches.items():
+                if name not in ("main", "master", "develop"):
+                    raise LifecycleError(
+                        "branch_protection branch names must be main, master, or develop"
+                    )
+                if (
+                    not isinstance(checks, list)
+                    or not all(
+                        isinstance(check, str) and check.strip() == check and check
+                        for check in checks
+                    )
+                    or len(set(checks)) != len(checks)
+                ):
+                    raise LifecycleError(
+                        f"branch_protection checks for {name} must be unique names"
+                    )
+            if raw["base"] not in branches:
+                raise LifecycleError(
+                    "branch_protection.branches must include the configured base"
+                )
+            if branches[raw["base"]] != raw.get("required_ci", []):
+                raise LifecycleError(
+                    "branch_protection checks for the base must match required_ci"
+                )
+        exception = section.get("exception")
+        if exception is not None and exception != "github-free-private":
+            raise LifecycleError(
+                "branch_protection.exception must be github-free-private"
+            )
+        if branches is None and exception is None:
+            raise LifecycleError(
+                "branch_protection must define branches or an explicit exception"
+            )
     if "special_authorization" in raw:
         if not isinstance(raw["special_authorization"], list) or not all(
             isinstance(name, str) and name

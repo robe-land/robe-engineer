@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from eng_lifecycle.cli import main, storage
-from eng_lifecycle.config import load_config
+from eng_lifecycle.config import LifecycleError, load_config
 from eng_lifecycle.evidence import sha256_bytes
 from eng_lifecycle.gitops import git_dir
 
@@ -349,6 +349,37 @@ class LifecycleTest(unittest.TestCase):
         (self.repo / ".github" / "lifecycle.json").unlink()
         result = main(["status", "--repo", str(self.repo), "--feature", "x", "--criteria", "check"])
         self.assertEqual(result, 2)
+
+    def test_branch_protection_config_binds_base_checks_and_exception(self) -> None:
+        config_path = self.repo / ".github" / "lifecycle.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["required_ci"] = ["unit"]
+        config["branch_protection"] = {
+            "branches": {"develop": ["unit"], "main": []}
+        }
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        loaded = load_config(self.repo)
+        self.assertEqual(
+            loaded.protected_branches, {"develop": ["unit"], "main": []}
+        )
+        self.assertIsNone(loaded.branch_protection_exception)
+
+        config["branch_protection"] = {
+            "exception": "github-free-private"
+        }
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        loaded = load_config(self.repo)
+        self.assertEqual(loaded.protected_branches, {"develop": ["unit"]})
+        self.assertEqual(
+            loaded.branch_protection_exception, "github-free-private"
+        )
+
+        config["branch_protection"] = {
+            "branches": {"develop": []}
+        }
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        with self.assertRaisesRegex(LifecycleError, "must match required_ci"):
+            load_config(self.repo)
 
     def test_hook_failure_blocks_commit(self) -> None:
         self.assertEqual(self.start(), 0)
