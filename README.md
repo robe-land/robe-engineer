@@ -37,6 +37,17 @@ elsewhere. Repository revision values refer to the last commit observed for
 that file; provider-managed cache names are not upstream versions. `null`
 means unknown or not verified.
 
+## Robe Land ecosystem architecture
+
+The [canonical ecosystem overview](docs/architecture/robe-land-ecosystem.md)
+shows the logical Presentation, Application, Service, and Platform layers,
+their consumers, and the current-versus-intended status of capabilities.
+It complements the accepted
+[organizational taxonomy](docs/decisions/organizational-architecture-and-repository-taxonomy.md)
+and does not prescribe separate repositories or deployments.
+
+![Robe Land ecosystem architecture](docs/architecture/robe-land-ecosystem.svg)
+
 `catalog.json` is the authoritative inventory for agents and skills. It
 records evaluation status, provenance, source revision or its unknown state,
 and current and original locations. Evaluation documents provide supporting
@@ -54,7 +65,15 @@ between the two originals. The adopted
 and optional template provide reusable documentation guidance; the skill's
 provenance and evaluation are recorded in
 [evaluations/specification-authoring.md](evaluations/specification-authoring.md).
-The decisions directory contains the lifecycle integration decision record.
+The [Principal Software Engineer](agents/adopted/principal-software-engineer.agent.md)
+and [Software Engineer](agents/adopted/software-engineer.agent.md) agents
+separate technical leadership and design evaluation from scoped
+implementation. Their reusable review, testing, and debt-assessment methods
+are in the [adopted skills](skills/adopted/README.md). Their source
+disposition is recorded in
+[evaluations/software-engineering-resources.md](evaluations/software-engineering-resources.md).
+The decisions directory contains the accepted architecture and lifecycle
+records; resource adoption does not publish or install these candidates.
 
 ## Lifecycle
 

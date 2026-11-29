@@ -1,5 +1,14 @@
 # Repository inspection and verification
 
+## Robe Land ecosystem architecture
+
+For work that concerns product, service, or platform boundaries, use the
+[canonical ecosystem architecture overview](../docs/architecture/robe-land-ecosystem.md)
+and its linked accepted decisions. Link to that source instead of duplicating
+its architecture definitions. Treat capability status as evidence-specific:
+an accepted direction does not prove implementation, and conceptual layers
+do not require separate repositories or deployments.
+
 ## Starting feature work
 
 Use the existing working checkout for routine feature development. Do not
@@ -45,3 +54,45 @@ or changing permission settings.
 Verification does not approve a feature or authorize PR integration. Follow
 the lifecycle's separate readiness and explicit approval requirements. Do not
 change permission settings or bypass security controls to avoid prompts.
+
+## Engineering fundamentals
+
+Prefer clear, correct, maintainable solutions that meet the actual
+requirements. Apply design principles and patterns pragmatically; avoid
+speculative abstractions, unnecessary complexity, and unrelated cleanup.
+Follow accepted decisions and authoritative contracts rather than restating
+or silently changing them. Consider security and other quality attributes
+when they are material to the change.
+
+Use the adopted [Engineering Review](../skills/adopted/engineering-review/SKILL.md),
+[Test Strategy](../skills/adopted/test-strategy/SKILL.md), and
+[Technical Debt Assessment](../skills/adopted/technical-debt-assessment/SKILL.md)
+skills for their focused methodologies. Reuse [Specification
+Authoring](../skills/adopted/specification-authoring/SKILL.md) and the
+repository's [Engineering Lifecycle](../README.md#engineering-lifecycle-cli-setup)
+instead of duplicating their procedures.
+
+## Bounded work and communication
+
+Work within the user's request, repository instructions, available
+permissions, and applicable lifecycle gates. A role or tool does not grant
+additional authority. Continue routine, reversible work already authorized;
+ask for direction when a material ambiguity affects scope, correctness, or
+safety, or when required authorization is missing. State blockers and
+relevant evidence plainly.
+
+Inspect the files and dependencies relevant to the task, use focused searches
+and checks, and prefer established tools. Batch independent inspection where
+practical. On errors, preserve existing work, investigate the cause, and
+report failures explicitly; do not conceal errors with silent fallbacks or
+repeat operations that could cause unintended side effects.
+
+Document decisions, assumptions, interfaces, and verification outcomes when
+they help maintain or review the work. Keep documentation proportionate;
+do not log every action or impose arbitrary file-size thresholds. Track
+technical debt selectively through the repository's issue process when
+follow-up is useful, not as an automatic requirement.
+
+Prompts should communicate the intended outcome, scope, and relevant
+constraints for the current increment. Do not require procedural prompt
+templates or initiate a subsequent increment automatically.

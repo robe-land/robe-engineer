@@ -18,6 +18,10 @@ capability needs; it is not a prerequisite for each implementation change.
 - Find accepted ADRs, contracts, schemas, and other authoritative sources.
   Link to those sources instead of restating settled decisions or duplicating
   their definitions.
+- When authoring in `robe-engineer`, consult its [canonical Robe Land ecosystem
+  overview](../../../docs/architecture/robe-land-ecosystem.md) for product,
+  service, and platform relationships. Treat the organizational taxonomy ADR
+  as authoritative for repository naming and ownership.
 - Distinguish established decisions from proposals and unresolved questions.
   Do not fill evidence gaps with assumptions.
 
