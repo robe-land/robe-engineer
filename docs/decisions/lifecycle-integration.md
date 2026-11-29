@@ -63,11 +63,13 @@ not establish server-side branch protection; repository administrators still
 apply and maintain those settings. Run `eng-lifecycle verify-protection` when
 onboarding or auditing a repository.
 
-GitHub Free cannot enforce branch protection on private repositories. The
-documented `github-free-private` exception is accepted only when the CLI
-confirms the repository is private and GitHub returns the plan-specific
-protection restriction. This remains a visible exception, not evidence of
-compliance.
+GitHub Free cannot enforce branch protection on private repositories. For an
+existing integration branch, the documented `github-free-private` exception
+is accepted only when the CLI confirms the repository is private and GitHub
+returns the plan-specific protection restriction. If no integration branches
+exist, the CLI confirms the repository is private and reports an exception
+with no branches to protect. This remains a visible exception, not evidence
+of compliance.
 
 The initial integration is intended as a combined Increment 1 and Increment 2
 PR against `develop`. Increment 1's earlier approval did not authorize its

@@ -115,6 +115,21 @@ def policy(config: LifecycleConfig) -> tuple[list[str], bool]:
     return required, review
 
 
+def _confirm_private_repository(
+    root: Path,
+    host: str,
+    owner: str,
+    name: str,
+) -> None:
+    metadata = gh_json(
+        root, ["api", "--hostname", host, f"repos/{owner}/{name}"]
+    )
+    if not isinstance(metadata, dict) or metadata.get("private") is not True:
+        raise LifecycleError(
+            "The GitHub Free protection exception requires a confirmed private repository"
+        )
+
+
 def _branch_protection_exception(
     root: Path,
     host: str,
@@ -129,13 +144,7 @@ def _branch_protection_exception(
         or "Upgrade to GitHub Pro or make this repository public" not in str(error)
     ):
         return None
-    metadata = gh_json(
-        root, ["api", "--hostname", host, f"repos/{owner}/{name}"]
-    )
-    if not isinstance(metadata, dict) or metadata.get("private") is not True:
-        raise LifecycleError(
-            "The GitHub Free protection exception requires a confirmed private repository"
-        )
+    _confirm_private_repository(root, host, owner, name)
     return {
         "branch": branch,
         "status": "exception",
@@ -222,9 +231,21 @@ def verify_branch_protection(
             "main, master, and develop branches"
         )
     existing_branches = _existing_integration_branches(root, host, owner, name)
-    if not existing_branches:
-        raise LifecycleError("Repository has no main, master, or develop branch")
     exception_only = not isinstance(section.get("branches"), dict)
+    if not existing_branches:
+        if not exception_only:
+            raise LifecycleError("Repository has no main, master, or develop branch")
+        _confirm_private_repository(root, host, owner, name)
+        return {
+            "repository": f"{owner}/{name}",
+            "status": "exception",
+            "compliant": False,
+            "branches": [],
+            "reason": (
+                "No existing main, master, or develop branches are present; "
+                "GitHub Free does not permit branch protection for private repositories"
+            ),
+        }
     configured_branches = set(config.protected_branches)
     if exception_only:
         branches_to_check = {branch: [] for branch in existing_branches}

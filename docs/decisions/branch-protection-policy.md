@@ -1,6 +1,6 @@
 # Robe Land branch protection policy
 
-**Status:** Proposed
+**Status:** Accepted
 
 ## Context
 
@@ -43,9 +43,11 @@ Robe Land's private `quick-platypus-snore` repository is an explicit
 exception: GitHub Free does not permit branch protection for private
 repositories. The exception is not compliance and remains until the
 organization's plan or repository visibility changes. Lifecycle users may
-declare `branch_protection.exception` as `github-free-private`; the CLI only
-honors it after confirming the repository is private and receiving GitHub's
-specific Free-plan restriction response.
+declare `branch_protection.exception` as `github-free-private`. For an
+existing integration branch, the CLI honors it only after confirming the
+repository is private and receiving GitHub's specific Free-plan restriction
+response. If no integration branches exist, it confirms the repository is
+private and reports a visible exception with no branches to protect.
 
 The existing candidate-bound approval remains the single-developer approval
 gate. This policy adds no independent review requirement, standardized CI
@@ -60,7 +62,8 @@ aggregation, new workflow, or GitHub-required lifecycle approval check.
 - Missing, conflicting, bypassable, or unverifiable protection blocks
   lifecycle integration, except for the explicitly declared private-repository
   plan limitation.
-- The `robecruit/develop` one-review rule must be reconciled to zero approvals.
-  Existing CI requirements and all unrelated safeguards remain in force.
+- Robecruit's former `develop` one-review rule was reconciled to zero
+  approvals. Existing CI requirements and all unrelated safeguards remain in
+  force.
 - A future change to GitHub plan, repository visibility, branch topology, or CI
   names requires updating this decision and the affected repository policy.

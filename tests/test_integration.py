@@ -335,6 +335,27 @@ class IntegrationTest(unittest.TestCase):
         self.assertEqual(result, 2)
         self.assertIn("confirmed private repository", output.getvalue())
 
+    def test_verify_protection_reports_branchless_private_exception(self) -> None:
+        self.update_policy(
+            branch_protection={"exception": "github-free-private"}
+        )
+        self.fake.private = True
+        self.fake.branches = []
+        output = io.StringIO()
+        with redirect_stdout(output), redirect_stderr(output):
+            result = main(["verify-protection", "--repo", str(self.repo)])
+        self.assertEqual(result, 1)
+        self.assertIn('"status": "exception"', output.getvalue())
+        self.assertIn('"branches": []', output.getvalue())
+        self.assertIn("No existing main, master, or develop branches", output.getvalue())
+
+        self.fake.private = False
+        output = io.StringIO()
+        with redirect_stdout(output), redirect_stderr(output):
+            result = main(["verify-protection", "--repo", str(self.repo)])
+        self.assertEqual(result, 2)
+        self.assertIn("confirmed private repository", output.getvalue())
+
     def test_integration_blocks_required_approvals_and_missing_policy_checks(self) -> None:
         assert self.fake.branch_protection is not None
         reviews = self.fake.branch_protection["required_pull_request_reviews"]

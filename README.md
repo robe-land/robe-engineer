@@ -352,8 +352,10 @@ until the organization plan changes. A private-repository lifecycle
 configuration may use
 `{"branch_protection": {"exception": "github-free-private"}}`. The CLI
 reports that state as an exception, never as compliant; the exception is
-honored only when GitHub confirms the repository is private and returns the
-specific plan restriction.
+honored for an existing integration branch only when GitHub confirms the
+repository is private and returns the specific plan restriction. If no
+integration branches exist, the CLI confirms the repository is private and
+reports a visible exception with an empty branch list.
 
 The remote base must remain an ancestor of the approved candidate. Local base
 divergence, changed approval bindings, conflicting PRs, and changed branch
