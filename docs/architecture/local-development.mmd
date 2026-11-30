@@ -1,0 +1,40 @@
+flowchart TB
+  subgraph platform["EVENT PLATFORM · LOCAL COMPOSE NETWORK robe-event-platform-dev"]
+    emulator["Pub/Sub emulator"]
+    publisher["Demo publisher"]
+    item_sub["Item subscription"]
+    audit_sub["Audit subscription"]
+    item["Item consumer"]
+    audit["Audit consumer"]
+    postgres[("PostgreSQL 17<br/>separate item and audit projections")]
+    workbench["Workbench<br/>topology + temporary in-memory observation"]
+    publisher --> emulator
+    emulator --> item_sub --> item --> postgres
+    emulator --> audit_sub --> audit --> postgres
+    workbench -. "synthetic publish disabled by default" .-> emulator
+  end
+
+  subgraph telemetry["OPTIONAL LOCAL TELEMETRY"]
+    collector["OpenTelemetry Collector"]
+    jaeger["Jaeger"]
+    collector --> jaeger
+  end
+  workbench -. "optional W3C traces" .-> collector
+
+  subgraph gmail["GMAIL SERVICE · ISOLATED LOCAL COMPOSE NETWORK"]
+    gmail_service["Synthetic retrieval service"]
+    gmail_emulator["Dedicated Pub/Sub emulator"]
+    gmail_service --> gmail_emulator
+    host_cli["Manual host CLI<br/>read-only OAuth · OS keyring"]
+    gmail_api["Gmail API<br/>read-only OAuth"]
+    host_cli --> gmail_api
+    host_cli -. "publish normalized event via user-only socket" .-> gmail_emulator
+  end
+
+  %% Local reference environments only; no GCP resources or production observability.
+  classDef platformClass fill:#FFF0C2,stroke:#D97706,color:#0F172A;
+  classDef service fill:#D8F3EE,stroke:#0D9488,color:#0F172A;
+  classDef tool fill:#E2E8F0,stroke:#64748B,color:#0F172A;
+  class emulator,publisher,item_sub,audit_sub,item,audit,postgres platformClass;
+  class gmail_service,gmail_emulator,host_cli,gmail_api service;
+  class workbench,collector,jaeger tool;

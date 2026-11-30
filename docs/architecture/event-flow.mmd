@@ -1,0 +1,26 @@
+flowchart LR
+  producer["Producer<br/>semantic business event"]
+  topic["Pub/Sub topic<br/>broker acceptance ≠ processing"]
+  sub_a["Independent subscription A"]
+  sub_b["Independent subscription B"]
+  consumer_a["Consumer A<br/>local transaction"]
+  consumer_b["Consumer B<br/>local transaction"]
+  store_a[("Consumer A-owned<br/>projection + deduplication")]
+  store_b[("Consumer B-owned<br/>projection + deduplication")]
+
+  producer -->|publish| topic
+  topic --> sub_a --> consumer_a -->|commit before ack| store_a
+  topic --> sub_b --> consumer_b -->|commit before ack| store_b
+
+  consumer_a -. "negative ack / redelivery" .-> sub_a
+
+  %% At-least-once delivery: duplicates are expected; there is no global ordering by default.
+
+  classDef shared fill:#E2E8F0,stroke:#64748B,color:#0F172A;
+  classDef platform fill:#FFF0C2,stroke:#D97706,color:#0F172A;
+  classDef consumer fill:#F8FAFC,stroke:#64748B,color:#0F172A;
+  classDef persistence fill:#D8F3EE,stroke:#0D9488,color:#0F172A;
+  class producer shared;
+  class topic,sub_a,sub_b platform;
+  class consumer_a,consumer_b consumer;
+  class store_a,store_b persistence;

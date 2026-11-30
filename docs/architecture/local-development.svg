@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 1120" role="img" aria-labelledby="title description">
+  <title id="title">Local development infrastructure and observability</title>
+  <desc id="description">The Event Platform local Compose network contains a Pub/Sub emulator, optional item and audit reference consumers with PostgreSQL, a developer Workbench, and optional OpenTelemetry Collector and Jaeger. The Gmail service has a separately isolated Compose network and emulator, with a host-side read-only Gmail CLI. These are local-only environments.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 10 5 0 10z" fill="#64748B"/></marker>
+    <symbol id="icon-event" viewBox="0 0 32 32"><circle cx="7" cy="16" r="3"/><circle cx="25" cy="7" r="3"/><circle cx="25" cy="25" r="3"/><path d="m10 15 12-7M10 17l12 7"/></symbol>
+    <symbol id="icon-db" viewBox="0 0 32 32"><ellipse cx="16" cy="7" rx="11" ry="4"/><path d="M5 7v18c0 2.2 4.9 4 11 4s11-1.8 11-4V7M5 16c0 2.2 4.9 4 11 4s11-1.8 11-4"/></symbol>
+    <symbol id="icon-eye" viewBox="0 0 32 32"><path d="M3 16s5-9 13-9 13 9 13 9-5 9-13 9S3 16 3 16z"/><circle cx="16" cy="16" r="4"/></symbol>
+    <symbol id="icon-service" viewBox="0 0 32 32"><path d="M5 8h22v17H5zM5 13h22M11 18h10M11 21h6"/></symbol>
+    <style>
+      text { font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; fill: #0F172A; }
+      .title { font-size: 30px; font-weight: 750; }
+      .subtitle { font-size: 16px; fill: #64748B; }
+      .boundary { fill: #F8FAFC; stroke: #64748B; stroke-width: 2; }
+      .boundary-mail { fill: #F8FCFB; stroke: #0D9488; stroke-width: 2; stroke-dasharray: 9 6; }
+      .label { font-size: 15px; font-weight: 750; letter-spacing: 1.2px; fill: #475569; }
+      .card { stroke-width: 2; rx: 15; }
+      .platform { fill: #FFF0C2; stroke: #D97706; }
+      .mail { fill: #D8F3EE; stroke: #0D9488; }
+      .shared { fill: #E2E8F0; stroke: #64748B; }
+      .head { font-size: 18px; font-weight: 750; }
+      .copy { font-size: 14px; fill: #334155; }
+      .badge { font-size: 11px; font-weight: 750; letter-spacing: .5px; }
+      .icon { fill: none; stroke: #0F172A; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+      .edge { fill: none; stroke: #64748B; stroke-width: 2.5; marker-end: url(#arrow); }
+      .dash { fill: none; stroke: #64748B; stroke-width: 2.3; stroke-dasharray: 8 7; marker-end: url(#arrow); }
+      .edge-label { font-size: 12px; fill: #475569; }
+      .foot { font-size: 14px; fill: #334155; }
+    </style>
+  </defs>
+  <rect width="1500" height="1120" fill="#F8FAFC"/>
+  <text class="title" x="48" y="54">Local development &amp; observability</text>
+  <text class="subtitle" x="48" y="82">Repository-scoped Compose environments · no GCP or production operation implied</text>
+
+  <rect class="boundary" x="38" y="120" width="1424" height="568" rx="22"/>
+  <text class="label" x="66" y="158">EVENT PLATFORM · robe-event-platform-dev · DOCKER COMPOSE</text>
+
+  <rect class="card platform" x="72" y="224" width="208" height="136" rx="15"/>
+  <use class="icon" href="#icon-event" x="91" y="244" width="34" height="34"/>
+  <text class="head" x="137" y="264">Pub/Sub emulator</text>
+  <text class="copy" x="92" y="302">Reusable local broker</text>
+  <text class="copy" x="92" y="324">host 127.0.0.1:8085</text>
+  <text class="badge" x="92" y="348" fill="#9A5700">LOCAL ONLY</text>
+
+  <rect class="card shared" x="72" y="432" width="208" height="136" rx="15"/>
+  <text class="head" x="92" y="470">Publisher</text>
+  <text class="copy" x="92" y="502">Stateless HTTP demo</text>
+  <text class="copy" x="92" y="524">synthetic events</text>
+  <text class="badge" x="92" y="552" fill="#475569">DEMO PROFILE</text>
+
+  <path class="edge" d="M176 432V364"/>
+  <text class="edge-label" x="187" y="400">publish</text>
+  <path class="edge" d="M280 292H350"/>
+  <path class="edge" d="M350 270V472"/>
+  <path class="edge" d="M350 270H404"/>
+  <path class="edge" d="M350 472H404"/>
+  <rect class="card platform" x="404" y="204" width="226" height="134" rx="15"/>
+  <text class="head" x="426" y="242">Item consumer</text>
+  <text class="copy" x="426" y="274">Owns item projection</text>
+  <text class="copy" x="426" y="296">and deduplication</text>
+  <text class="badge" x="426" y="322" fill="#9A5700">DEMO PROFILE</text>
+
+  <rect class="card platform" x="404" y="406" width="226" height="134" rx="15"/>
+  <text class="head" x="426" y="444">Audit consumer</text>
+  <text class="copy" x="426" y="476">Independent append-only</text>
+  <text class="copy" x="426" y="498">audit projection</text>
+  <text class="badge" x="426" y="524" fill="#9A5700">DEMO PROFILE</text>
+
+  <path class="edge" d="M630 270H692"/>
+  <path class="edge" d="M630 472H692"/>
+  <rect class="card shared" x="692" y="262" width="226" height="218" rx="15"/>
+  <use class="icon" href="#icon-db" x="787" y="284" width="36" height="36"/>
+  <text class="head" x="805" y="346" text-anchor="middle">PostgreSQL 17</text>
+  <text class="copy" x="714" y="380">Shared infrastructure;</text>
+  <text class="copy" x="714" y="402">separate owned schemas</text>
+  <text class="copy" x="714" y="438">No publisher DB credentials</text>
+  <text class="badge" x="714" y="464" fill="#475569">LOCAL REFERENCE ONLY</text>
+
+  <rect class="card shared" x="980" y="204" width="216" height="142" rx="15"/>
+  <use class="icon" href="#icon-eye" x="1000" y="224" width="34" height="34"/>
+  <text class="head" x="1044" y="244">Workbench</text>
+  <text class="copy" x="1000" y="282">Topology + descriptors</text>
+  <text class="copy" x="1000" y="304">Observation in memory</text>
+  <text class="badge" x="1000" y="332" fill="#475569">LOOPBACK · LOCAL TOOL</text>
+
+  <rect class="card shared" x="980" y="386" width="216" height="154" rx="15"/>
+  <text class="head" x="1000" y="426">Safe defaults</text>
+  <text class="copy" x="1000" y="458">Synthetic publishing off</text>
+  <text class="copy" x="1000" y="480">observation temporary</text>
+  <text class="copy" x="1000" y="502">captures bounded / volatile</text>
+  <text class="badge" x="1000" y="528" fill="#475569">NOT PRODUCTION MONITORING</text>
+  <path class="dash" d="M280 246H340V178H1088V204"/>
+  <path class="dash" d="M980 286H934V587H298V360H280"/>
+  <path class="dash" d="M1196 286H1250"/>
+
+  <rect class="card platform" x="1250" y="204" width="172" height="142" rx="15"/>
+  <text class="head" x="1270" y="242">OTel Collector</text>
+  <text class="copy" x="1270" y="274">Optional OTLP</text>
+  <text class="copy" x="1270" y="296">local trace export</text>
+  <text class="badge" x="1270" y="330" fill="#9A5700">OPTIONAL</text>
+  <rect class="card platform" x="1250" y="386" width="172" height="154" rx="15"/>
+  <text class="head" x="1270" y="426">Jaeger</text>
+  <text class="copy" x="1270" y="458">Trace viewing</text>
+  <text class="copy" x="1270" y="480">not an app dependency</text>
+  <text class="badge" x="1270" y="520" fill="#9A5700">OPTIONAL</text>
+  <path class="dash" d="M1336 346V380"/>
+
+  <rect class="boundary-mail" x="38" y="726" width="1424" height="286" rx="22"/>
+  <text class="label" x="66" y="766">GMAIL RETRIEVAL SERVICE · robe-email-private · SEPARATE LOCAL COMPOSE PROJECT</text>
+  <rect class="card mail" x="82" y="810" width="288" height="136" rx="15"/>
+  <use class="icon" href="#icon-service" x="102" y="830" width="34" height="34"/>
+  <text class="head" x="146" y="850">Synthetic HTTP service</text>
+  <text class="copy" x="102" y="888">Fixture request → normalized event</text>
+  <text class="badge" x="102" y="926" fill="#0D6B62">NO LIVE CREDENTIALS</text>
+  <path class="edge" d="M370 878H476"/>
+  <rect class="card platform" x="476" y="810" width="288" height="136" rx="15"/>
+  <use class="icon" href="#icon-event" x="496" y="830" width="34" height="34"/>
+  <text class="head" x="540" y="850">Dedicated Pub/Sub</text>
+  <text class="copy" x="496" y="888">Emulator; not Platform broker</text>
+  <text class="badge" x="496" y="926" fill="#9A5700">ISOLATED NETWORK</text>
+  <rect class="card mail" x="870" y="810" width="288" height="136" rx="15"/>
+  <text class="head" x="892" y="850">Manual host CLI</text>
+  <text class="copy" x="892" y="888">Read-only OAuth · OS keyring</text>
+  <text class="badge" x="892" y="926" fill="#0D6B62">MANUAL / OPT-IN</text>
+  <path class="dash" d="M870 878H764"/>
+  <text class="edge-label" x="790" y="864">publish</text>
+
+  <text class="foot" x="66" y="1052">Workbench captures only explicitly selected local messages; optional spans are not required for application processing.</text>
+  <text class="foot" x="66" y="1078">Emulators, synthetic events, temporary captures, and local traces do not provide GCP IAM, quotas, managed reliability, or production observability.</text>
+</svg>

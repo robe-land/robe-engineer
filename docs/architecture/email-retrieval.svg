@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1040" role="img" aria-labelledby="title description">
+  <title id="title">Email retrieval, normalization, and persistence</title>
+  <desc id="description">The Gmail service supports a manually invoked read-only host CLI and a synthetic HTTP fixture path. Both produce normalized v2 retrieval events for a dedicated local emulator. A separate persistence service consumes events and writes to its own PostgreSQL schema. Mailflow's offline components and database are a separate application path.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 10 5 0 10z" fill="#64748B"/></marker>
+    <symbol id="icon-mail" viewBox="0 0 32 32"><rect x="3" y="7" width="26" height="18" rx="3"/><path d="m4 9 12 9L28 9"/></symbol>
+    <symbol id="icon-key" viewBox="0 0 32 32"><circle cx="11" cy="15" r="7"/><path d="m16 20 11 8m-4-5 3-3m-7 0 3-3"/></symbol>
+    <symbol id="icon-normalize" viewBox="0 0 32 32"><path d="M5 8h22M5 16h14M5 24h22M23 13l4 3-4 3"/></symbol>
+    <symbol id="icon-event" viewBox="0 0 32 32"><circle cx="7" cy="16" r="3"/><circle cx="25" cy="7" r="3"/><circle cx="25" cy="25" r="3"/><path d="m10 15 12-7M10 17l12 7"/></symbol>
+    <symbol id="icon-db" viewBox="0 0 32 32"><ellipse cx="16" cy="7" rx="11" ry="4"/><path d="M5 7v18c0 2.2 4.9 4 11 4s11-1.8 11-4V7M5 16c0 2.2 4.9 4 11 4s11-1.8 11-4"/></symbol>
+    <style>
+      text { font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; fill: #0F172A; }
+      .title { font-size: 30px; font-weight: 750; }
+      .subtitle { font-size: 16px; fill: #64748B; }
+      .section { fill: #F8FAFC; stroke: #CBD5E1; stroke-width: 1.5; }
+      .section-title { font-size: 15px; font-weight: 750; letter-spacing: 1.5px; fill: #64748B; }
+      .card { stroke-width: 2; rx: 15; }
+      .mail { fill: #D8F3EE; stroke: #0D9488; }
+      .shared { fill: #E2E8F0; stroke: #64748B; }
+      .platform { fill: #FFF0C2; stroke: #D97706; }
+      .head { font-size: 18px; font-weight: 750; }
+      .copy { font-size: 14px; fill: #334155; }
+      .badge { font-size: 11px; font-weight: 750; letter-spacing: .45px; }
+      .icon { fill: none; stroke: #0F172A; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+      .edge { fill: none; stroke: #64748B; stroke-width: 2.6; marker-end: url(#arrow); }
+      .dash { fill: none; stroke: #64748B; stroke-width: 2.5; stroke-dasharray: 8 7; marker-end: url(#arrow); }
+      .label { font-size: 12px; fill: #475569; }
+      .foot { font-size: 14px; fill: #334155; }
+    </style>
+  </defs>
+  <rect width="1600" height="1040" fill="#F8FAFC"/>
+  <text class="title" x="48" y="54">Email retrieval → normalization → persistence</text>
+  <text class="subtitle" x="48" y="82">Two independently owned services, with a documented opt-in local integration path</text>
+
+  <rect class="section" x="38" y="118" width="1524" height="550" rx="20"/>
+  <text class="section-title" x="64" y="154">GMAIL RETRIEVAL SERVICE · robe-svc-communication-email-gmail</text>
+
+  <path class="edge" d="M216 273H260"/>
+  <path class="edge" d="M438 273H478"/>
+  <path class="edge" d="M660 273H700"/>
+  <path class="edge" d="M883 273H923"/>
+  <path class="dash" d="M1130 273H1173"/>
+  <path class="edge" d="M1356 273H1391"/>
+  <path class="edge" d="M216 476H260"/>
+  <path class="edge" d="M438 476H560V336"/>
+  <rect class="card mail" x="64" y="210" width="152" height="126" rx="15"/>
+  <use class="icon" href="#icon-key" x="78" y="228" width="30" height="30"/>
+  <text class="head" x="116" y="248">Host CLI</text>
+  <text class="copy" x="80" y="282">Manual retrieval</text>
+  <text class="copy" x="80" y="303">OS keyring</text>
+  <text class="badge" x="80" y="325" fill="#0D6B62">IMPLEMENTED</text>
+
+  <rect class="card mail" x="260" y="210" width="178" height="126" rx="15"/>
+  <use class="icon" href="#icon-mail" x="275" y="228" width="30" height="30"/>
+  <text class="head" x="313" y="248">Gmail API</text>
+  <text class="copy" x="276" y="282">Inbox · first page only</text>
+  <text class="copy" x="276" y="303">Sequential · max 25</text>
+  <text class="badge" x="276" y="325" fill="#0D6B62">READ-ONLY OAUTH</text>
+
+  <rect class="card mail" x="478" y="210" width="182" height="126" rx="15"/>
+  <use class="icon" href="#icon-normalize" x="492" y="228" width="30" height="30"/>
+  <text class="head" x="530" y="248">Normalize</text>
+  <text class="copy" x="494" y="282">Provider identity</text>
+  <text class="copy" x="494" y="303">v2 · partial/warnings</text>
+  <text class="badge" x="494" y="325" fill="#0D6B62">IMPLEMENTED</text>
+
+  <rect class="card mail" x="700" y="210" width="183" height="126" rx="15"/>
+  <use class="icon" href="#icon-event" x="714" y="228" width="30" height="30"/>
+  <text class="head" x="752" y="248">Retrieved event</text>
+  <text class="copy" x="716" y="282">communication.email</text>
+  <text class="copy" x="716" y="303">.retrieved · v2</text>
+  <text class="badge" x="716" y="325" fill="#0D6B62">NORMALIZED ENVELOPE</text>
+
+  <rect class="card platform" x="923" y="210" width="207" height="126" rx="15"/>
+  <use class="icon" href="#icon-event" x="938" y="228" width="30" height="30"/>
+  <text class="head" x="976" y="248">Dedicated emulator</text>
+  <text class="copy" x="939" y="282">robe-email-private</text>
+  <text class="copy" x="939" y="303">not the Platform broker</text>
+  <text class="badge" x="939" y="325" fill="#9A5700">LOCAL ONLY</text>
+
+  <rect class="card platform" x="1173" y="210" width="183" height="126" rx="15"/>
+  <use class="icon" href="#icon-event" x="1187" y="228" width="30" height="30"/>
+  <text class="head" x="1225" y="248">v2 consumer</text>
+  <text class="copy" x="1189" y="282">Separate persistence</text>
+  <text class="copy" x="1189" y="303">service subscription</text>
+  <text class="badge" x="1189" y="325" fill="#9A5700">OPT-IN INTEGRATION</text>
+
+  <rect class="card shared" x="1391" y="210" width="145" height="126" rx="15"/>
+  <use class="icon" href="#icon-db" x="1448" y="226" width="32" height="32"/>
+  <text class="head" x="1463" y="278" text-anchor="middle">PostgreSQL 17</text>
+  <text class="copy" x="1463" y="301" text-anchor="middle">owned schema</text>
+  <text class="badge" x="1463" y="324" text-anchor="middle" fill="#475569">PERSISTENCE</text>
+
+  <rect class="card shared" x="64" y="414" width="152" height="124" rx="15"/>
+  <use class="icon" href="#icon-event" x="79" y="432" width="30" height="30"/>
+  <text class="head" x="117" y="452">Synthetic</text>
+  <text class="copy" x="80" y="486">Request only</text>
+  <text class="copy" x="80" y="507">No Gmail auth</text>
+  <text class="badge" x="80" y="528" fill="#475569">LOCAL FIXTURE</text>
+
+  <rect class="card shared" x="260" y="414" width="178" height="124" rx="15"/>
+  <use class="icon" href="#icon-mail" x="275" y="432" width="30" height="30"/>
+  <text class="head" x="313" y="452">Fixture service</text>
+  <text class="copy" x="276" y="486">Service-owned input</text>
+  <text class="copy" x="276" y="507">and normalization</text>
+  <text class="badge" x="276" y="528" fill="#475569">SYNTHETIC ROUND TRIP</text>
+
+  <rect x="64" y="570" width="1472" height="70" rx="14" fill="#FFF0C2" stroke="#D97706" stroke-width="1.5"/>
+  <text class="foot" x="86" y="598">Documented local integration; real-Gmail acceptance is a separate, explicit opt-in. The synthetic producer round trip alone does not write to the database.</text>
+  <text class="foot" x="86" y="622">No production deployment or routine producer-to-consumer CI guarantee is claimed.</text>
+
+  <rect class="section" x="38" y="702" width="1524" height="258" rx="20"/>
+  <text class="section-title" x="64" y="740">MAILFLOW APPLICATION · INDEPENDENT WORKFLOW AND PERSISTENCE COMPONENTS</text>
+  <rect class="card mail" x="64" y="774" width="420" height="126" rx="15"/>
+  <use class="icon" href="#icon-normalize" x="86" y="798" width="36" height="36"/>
+  <text class="head" x="136" y="817">Offline processing modules</text>
+  <text class="copy" x="86" y="853">Normalization · classification · policy · versioned adapter</text>
+  <text class="badge" x="86" y="882" fill="#0D6B62">PARTLY IMPLEMENTED · COMPOSITION LIMITED</text>
+  <rect class="card shared" x="540" y="774" width="420" height="126" rx="15"/>
+  <use class="icon" href="#icon-db" x="562" y="798" width="36" height="36"/>
+  <text class="head" x="612" y="817">Separate local application database</text>
+  <text class="copy" x="562" y="853">Independent from n8n's internal PostgreSQL</text>
+  <text class="badge" x="562" y="882" fill="#475569">SEPARATE OWNER AND DATA MODEL</text>
+  <rect class="card shared" x="1016" y="774" width="520" height="126" rx="15"/>
+  <text class="head" x="1040" y="814">No implied Gmail-service dependency</text>
+  <text class="copy" x="1040" y="848">Live/n8n workflows remain inactive or not wired end-to-end;</text>
+  <text class="copy" x="1040" y="870">this application path is not the event-service pipeline above.</text>
+
+  <text class="foot" x="64" y="996">Sources: Gmail service README · Email Persistence README · Mailflow architecture and persistence docs (see the architecture navigation page).</text>
+</svg>

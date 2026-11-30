@@ -1,0 +1,25 @@
+flowchart LR
+  external["External product producers<br/>and consumers"]
+  subgraph gcp["GCP TARGET · ACCEPTED TECHNOLOGY DIRECTION · NOT DEPLOYED"]
+    producer["Cloud Run<br/>producer service"]
+    topic["Cloud Pub/Sub<br/>topic"]
+    subscription["Independent push<br/>subscription"]
+    consumer["Cloud Run<br/>consumer service"]
+    cloudsql[("Cloud SQL for PostgreSQL<br/>consumer-owned persistence")]
+    producer --> topic --> subscription --> consumer
+    consumer -->|durable transaction before ack| cloudsql
+  end
+  external -. "future integrations" .-> topic
+
+  terraform["Terraform<br/>provisioning tool"]
+  actions["GitHub Actions<br/>CI/CD direction"]
+  terraform -. "provisioning implementation open" .-> gcp
+  actions -. "deployment workflow not implemented" .-> gcp
+
+  %% Still to define: identity/IAM, secrets, environment boundaries, networking, state, deployment and release gates.
+  classDef cloud fill:#FFF0C2,stroke:#D97706,color:#0F172A;
+  classDef service fill:#D8F3EE,stroke:#0D9488,color:#0F172A;
+  classDef product fill:#E2E8F0,stroke:#64748B,color:#0F172A;
+  class external,actions,terraform product;
+  class producer,consumer service;
+  class topic,subscription,cloudsql cloud;

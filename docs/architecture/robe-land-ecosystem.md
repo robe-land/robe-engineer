@@ -8,8 +8,13 @@ boundaries.
 ![Robe Land ecosystem architecture](./robe-land-ecosystem.svg)
 
 The editable [Mermaid source](./robe-land-ecosystem.mmd) is kept alongside the
-rendered SVG. Product colors identify Mailflow (teal) and Robecruit (indigo);
-shared services are gray and Platform capabilities are amber.
+rendered SVG. Colors follow the Robe Land brand assets: Mailflow is teal,
+Robecruit indigo, shared capabilities slate, and Platform amber. Simple line
+icons identify capability roles; explicit status labels prevent color from
+being mistaken for implementation status.
+
+See the [architecture collection](./README.md) for the event, email,
+development, GCP-target, and engineering-enablement views.
 
 ## Relationships and boundaries
 
