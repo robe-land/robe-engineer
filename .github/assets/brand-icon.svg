@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title description">
+  <title id="title">Engineering enablement</title>
+  <desc id="description">A terminal window representing the Robe Engineering capability catalog.</desc>
+  <rect width="256" height="256" rx="40" fill="#F8FAFC"/>
+  <g fill="none" stroke="#0F172A" stroke-linecap="round" stroke-linejoin="round" stroke-width="10">
+    <rect x="30" y="42" width="196" height="172" rx="18"/>
+    <path d="M30 82h196"/>
+    <path d="m82 122-22 18 22 18m30-36-15 36m27-1h34"/>
+  </g>
+  <circle cx="57" cy="62" r="5" fill="#64748B"/>
+  <circle cx="75" cy="62" r="5" fill="#64748B"/>
+</svg>
