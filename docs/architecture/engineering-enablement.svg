@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 1020" role="img" aria-labelledby="title description">
+  <title id="title">Engineering enablement, reusable agents and skills, and delivery lifecycle</title>
+  <desc id="description">Engineering resources are evaluated and adopted in robe-engineer, separately approved for publication to robe-land/.github, versioned, then installed by consumers from an exact resource tag. A separate candidate-bound feature lifecycle moves from a generated branch through scoped changes, review and readiness, explicit approval, and authorized integration. Native organization agent discovery is deferred.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 10 5 0 10z" fill="#64748B"/></marker>
+    <symbol id="icon-doc" viewBox="0 0 32 32"><path d="M8 3h11l6 6v20H8zM19 3v7h6M12 16h9M12 21h9M12 26h6"/></symbol>
+    <symbol id="icon-agent" viewBox="0 0 32 32"><rect x="4" y="6" width="24" height="20" rx="5"/><circle cx="11" cy="15" r="2"/><circle cx="21" cy="15" r="2"/><path d="M11 21h10M16 2v4"/></symbol>
+    <symbol id="icon-gate" viewBox="0 0 32 32"><path d="M5 27V5h22v22M5 11h22M12 11v16M20 11v16"/></symbol>
+    <style>
+      text { font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; fill: #0F172A; }
+      .title { font-size: 30px; font-weight: 750; }
+      .subtitle { font-size: 16px; fill: #64748B; }
+      .section { fill: #F8FAFC; stroke: #CBD5E1; stroke-width: 1.5; }
+      .section-title { font-size: 15px; font-weight: 750; letter-spacing: 1.5px; fill: #64748B; }
+      .card { stroke-width: 2; rx: 16; }
+      .neutral { fill: #E2E8F0; stroke: #64748B; }
+      .teal { fill: #D8F3EE; stroke: #0D9488; }
+      .amber { fill: #FFF0C2; stroke: #D97706; }
+      .head { font-size: 20px; font-weight: 750; }
+      .copy { font-size: 14px; fill: #334155; }
+      .badge { font-size: 11px; font-weight: 750; letter-spacing: .5px; }
+      .icon { fill: none; stroke: #0F172A; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+      .edge { fill: none; stroke: #64748B; stroke-width: 2.5; marker-end: url(#arrow); }
+      .dash { fill: none; stroke: #64748B; stroke-width: 2.4; stroke-dasharray: 8 7; marker-end: url(#arrow); }
+      .label { font-size: 12px; fill: #475569; }
+      .foot { font-size: 14px; fill: #334155; }
+    </style>
+  </defs>
+  <rect width="1440" height="1020" fill="#F8FAFC"/>
+  <text class="title" x="48" y="54">Engineering enablement &amp; delivery lifecycle</text>
+  <text class="subtitle" x="48" y="82">Resource stewardship and feature integration are separate governance paths</text>
+
+  <rect class="section" x="38" y="120" width="1364" height="404" rx="22"/>
+  <text class="section-title" x="66" y="158">REUSABLE AGENTS &amp; SKILLS · CANONICAL SOURCE → APPROVED PUBLICATION → OPT-IN USE</text>
+
+  <path class="edge" d="M268 318H322"/>
+  <path class="edge" d="M527 318H581"/>
+  <path class="edge" d="M786 318H840"/>
+  <path class="edge" d="M1045 318H1099"/>
+  <text class="label" x="272" y="299">curate</text>
+  <text class="label" x="532" y="299">review</text>
+  <text class="label" x="790" y="299">release tag</text>
+  <text class="label" x="1049" y="299">consumer installs</text>
+
+  <rect class="card teal" x="66" y="222" width="202" height="192" rx="16"/>
+  <use class="icon" href="#icon-doc" x="86" y="244" width="36" height="36"/>
+  <text class="head" x="132" y="266">robe-engineer</text>
+  <text class="copy" x="86" y="306">Canonical agents, skills,</text>
+  <text class="copy" x="86" y="328">evaluations, provenance</text>
+  <text class="badge" x="86" y="389" fill="#0D6B62">ENGINEERING ENABLEMENT</text>
+
+  <rect class="card neutral" x="322" y="222" width="205" height="192" rx="16"/>
+  <use class="icon" href="#icon-agent" x="342" y="244" width="36" height="36"/>
+  <text class="head" x="388" y="266">Review &amp; adopt</text>
+  <text class="copy" x="342" y="306">Provenance · license</text>
+  <text class="copy" x="342" y="328">permissions · behavior</text>
+  <text class="copy" x="342" y="350">record approved revision</text>
+  <text class="badge" x="342" y="389" fill="#475569">ADOPTION ≠ PUBLICATION</text>
+
+  <rect class="card amber" x="581" y="222" width="205" height="192" rx="16"/>
+  <use class="icon" href="#icon-gate" x="601" y="244" width="36" height="36"/>
+  <text class="head" x="647" y="266">Manual approval</text>
+  <text class="copy" x="601" y="306">Separate decision for</text>
+  <text class="copy" x="601" y="328">a specific revision</text>
+  <text class="copy" x="601" y="350">and public distribution</text>
+  <text class="badge" x="601" y="389" fill="#9A5700">PUBLICATION GATE</text>
+
+  <rect class="card neutral" x="840" y="222" width="205" height="192" rx="16"/>
+  <use class="icon" href="#icon-doc" x="860" y="244" width="36" height="36"/>
+  <text class="head" x="906" y="266">robe-land/.github</text>
+  <text class="copy" x="860" y="306">Published resource</text>
+  <text class="copy" x="860" y="328">and catalog entry</text>
+  <text class="copy" x="860" y="350">resource-qualified tag</text>
+  <text class="badge" x="860" y="389" fill="#475569">VERSIONED SNAPSHOT</text>
+
+  <rect class="card neutral" x="1099" y="222" width="270" height="192" rx="16"/>
+  <use class="icon" href="#icon-agent" x="1119" y="244" width="36" height="36"/>
+  <text class="head" x="1165" y="266">Consumer opts in</text>
+  <text class="copy" x="1119" y="306">Install exact skill tag or copy</text>
+  <text class="copy" x="1119" y="328">published agent to supported</text>
+  <text class="copy" x="1119" y="350">personal agent location</text>
+  <text class="badge" x="1119" y="389" fill="#475569">NO AUTO-DISCOVERY / UPDATES</text>
+
+  <path class="dash" d="M943 414V456H1120"/>
+  <rect x="1120" y="438" width="249" height="48" rx="14" fill="#E2E8F0" stroke="#64748B"/>
+  <text class="badge" x="1244" y="468" text-anchor="middle" fill="#475569">NATIVE ORG AGENT DISCOVERY DEFERRED</text>
+
+  <rect class="section" x="38" y="566" width="1364" height="332" rx="22"/>
+  <text class="section-title" x="66" y="604">FEATURE DELIVERY · eng-lifecycle · CANDIDATE-BOUND REVIEW AND EXPLICIT APPROVAL</text>
+
+  <path class="edge" d="M270 748H330"/>
+  <path class="edge" d="M560 748H620"/>
+  <path class="edge" d="M850 748H910"/>
+  <path class="edge" d="M1140 748H1200"/>
+  <text class="label" x="273" y="729">scope</text>
+  <text class="label" x="564" y="729">verify</text>
+  <text class="label" x="854" y="729">approve exact candidate</text>
+  <text class="label" x="1144" y="729">authorize</text>
+
+  <rect class="card neutral" x="66" y="660" width="204" height="174" rx="16"/>
+  <text class="head" x="88" y="704">eng-lifecycle start</text>
+  <text class="copy" x="88" y="742">Generated branch in the</text>
+  <text class="copy" x="88" y="764">existing checkout</text>
+  <text class="badge" x="88" y="810" fill="#475569">LOCAL WORK</text>
+  <rect class="card teal" x="330" y="660" width="230" height="174" rx="16"/>
+  <text class="head" x="352" y="704">Scoped change</text>
+  <text class="copy" x="352" y="742">Implementation +</text>
+  <text class="copy" x="352" y="764">required verification</text>
+  <text class="badge" x="352" y="810" fill="#0D6B62">CANDIDATE CONTENT</text>
+  <rect class="card neutral" x="620" y="660" width="230" height="174" rx="16"/>
+  <text class="head" x="642" y="704">Review &amp; readiness</text>
+  <text class="copy" x="642" y="742">Evidence bound to the</text>
+  <text class="copy" x="642" y="764">candidate and criteria</text>
+  <text class="badge" x="642" y="810" fill="#475569">NOT APPROVAL</text>
+  <rect class="card amber" x="910" y="660" width="230" height="174" rx="16"/>
+  <text class="head" x="932" y="704">Explicit approval</text>
+  <text class="copy" x="932" y="742">Separate human gate;</text>
+  <text class="copy" x="932" y="764">candidate must still match</text>
+  <text class="badge" x="932" y="810" fill="#9A5700">REQUIRED TO INTEGRATE</text>
+  <rect class="card amber" x="1200" y="660" width="169" height="174" rx="16"/>
+  <text class="head" x="1222" y="704">Integration</text>
+  <text class="copy" x="1222" y="742">Only after</text>
+  <text class="copy" x="1222" y="764">authorization</text>
+  <text class="badge" x="1222" y="810" fill="#9A5700">SEPARATE GATE</text>
+
+  <text class="foot" x="66" y="944">Adoption, publication, architecture acceptance, and feature integration are different decisions; none silently grants another.</text>
+  <text class="foot" x="66" y="970">The engineering assessment is not an approved backlog and does not authorize implementation of its recommendations.</text>
+</svg>

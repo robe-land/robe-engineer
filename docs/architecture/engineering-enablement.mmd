@@ -1,0 +1,27 @@
+flowchart LR
+  subgraph stewardship["ENGINEERING ENABLEMENT · RESOURCE STEWARDSHIP"]
+    source["robe-engineer<br/>canonical agents, skills,<br/>evaluation and provenance"]
+    evaluate["Discover · evaluate<br/>adopt · maintain"]
+    approval["Separate manual<br/>publication approval"]
+    published["robe-land/.github<br/>versioned publication"]
+    install["Consumer opts in<br/>install exact resource tag"]
+    source --> evaluate --> approval --> published --> install
+    published -. "native organization agent discovery deferred" .-> future["Future option"]
+  end
+
+  subgraph delivery["FEATURE DELIVERY · CANDIDATE-BOUND LIFECYCLE"]
+    start["eng-lifecycle start<br/>generated feature branch"]
+    change["Scoped implementation<br/>and verification"]
+    review["Review + readiness evidence"]
+    approve["Explicit candidate approval"]
+    integrate["Authorized integration"]
+    start --> change --> review --> approve --> integrate
+  end
+
+  %% Resource adoption, publication, architecture approval, and code integration are distinct gates.
+  classDef engineering fill:#E2E8F0,stroke:#64748B,color:#0F172A;
+  classDef lifecycle fill:#D8F3EE,stroke:#0D9488,color:#0F172A;
+  classDef approvalClass fill:#FFF0C2,stroke:#D97706,color:#0F172A;
+  class source,evaluate,published,install,future engineering;
+  class start,change,review lifecycle;
+  class approval,approve,integrate approvalClass;

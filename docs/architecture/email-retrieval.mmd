@@ -1,0 +1,33 @@
+flowchart LR
+  subgraph gmail["GMAIL RETRIEVAL SERVICE · SEPARATE REPOSITORY"]
+    live["Host CLI<br/>manual, read-only OAuth"]
+    api["Gmail API<br/>bounded inbox retrieval"]
+    normalize["Normalize<br/>retrieved v2 event"]
+    synthetic["Synthetic HTTP service<br/>fixture request"]
+    broker["Dedicated local Pub/Sub emulator"]
+    live --> api --> normalize --> broker
+    synthetic --> normalize
+  end
+
+  subgraph persistence["EMAIL PERSISTENCE SERVICE · SEPARATE OWNER"]
+    sub["Independent v2 subscription"]
+    tx["Validate · deduplicate · project<br/>one local transaction"]
+    pg[("Service-owned PostgreSQL schema<br/>complete content + latest outcome")]
+    broker -. "documented local integration;<br/>live acceptance is opt-in" .-> sub
+    sub --> tx -->|commit before acknowledgement| pg
+  end
+
+  subgraph mailflow["MAILFLOW APPLICATION · INDEPENDENT PATH"]
+    offline["Offline normalization · classification<br/>policy · persistence components"]
+    workflow["n8n workflows remain inactive<br/>or not wired to this service path"]
+    offline -.-> workflow
+  end
+
+  %% No implied Gmail-to-Mailflow runtime dependency or production deployment.
+  classDef mail fill:#D8F3EE,stroke:#0D9488,color:#0F172A;
+  classDef shared fill:#E2E8F0,stroke:#64748B,color:#0F172A;
+  classDef persistenceClass fill:#FFF0C2,stroke:#D97706,color:#0F172A;
+  class live,api,normalize,synthetic mail;
+  class broker,sub,tx persistenceClass;
+  class pg shared;
+  class offline,workflow shared;

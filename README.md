@@ -22,7 +22,7 @@ A personal inventory of reusable Copilot skills, agents, and
 instructions. The catalog describes capabilities; it does not install them,
 grant permissions, or replace their owning instructions.
 
-**Explore:** [Catalog](#contents) · [Ecosystem architecture](docs/architecture/robe-land-ecosystem.md) · [Lifecycle](#lifecycle) · [Engineering decisions](docs/decisions/)
+**Explore:** [Catalog](#contents) · [Robe Land architecture collection](docs/architecture/README.md) · [Lifecycle](#lifecycle) · [Engineering decisions](docs/decisions/)
 
 **Code and tests:** [Lifecycle CLI](src/eng_lifecycle/) · [Test suite](tests/)
 
@@ -56,12 +56,13 @@ means unknown or not verified.
 
 ## Robe Land ecosystem architecture
 
-The [canonical ecosystem overview](docs/architecture/robe-land-ecosystem.md)
-shows the logical Presentation, Application, Service, and Platform layers,
-their consumers, and the current-versus-intended status of capabilities.
-It complements the accepted
+The [architecture collection](docs/architecture/README.md) links the
+ecosystem overview and focused views of event flow, email retrieval,
+development infrastructure, the intended GCP target, and engineering
+enablement. Its diagrams distinguish documented local implementations from
+accepted direction and future work. They complement the accepted
 [organizational taxonomy](docs/decisions/organizational-architecture-and-repository-taxonomy.md)
-and does not prescribe separate repositories or deployments.
+and do not prescribe separate repositories or deployments.
 
 ![Robe Land ecosystem architecture](docs/architecture/robe-land-ecosystem.svg)
 
