@@ -64,13 +64,25 @@ Follow accepted decisions and authoritative contracts rather than restating
 or silently changing them. Consider security and other quality attributes
 when they are material to the change.
 
+For material relational schema changes, follow the
+[Relational Database Design ADR](../docs/decisions/relational-database-design.md).
+Before implementation, document both logical and physical models, complete
+architectural review, and obtain explicit repository-owner approval for each
+model. Record review and owner approval as distinct activities. An
+architecture-capable person or agent may perform the review; the reviewer
+and repository owner need not be different humans unless repository policy
+requires stronger separation. The repository owner retains approval
+authority.
+
 Use the adopted [Engineering Review](../skills/adopted/engineering-review/SKILL.md),
 [Test Strategy](../skills/adopted/test-strategy/SKILL.md), and
 [Technical Debt Assessment](../skills/adopted/technical-debt-assessment/SKILL.md)
 skills for their focused methodologies. Reuse [Specification
 Authoring](../skills/adopted/specification-authoring/SKILL.md) and the
 repository's [Engineering Lifecycle](../README.md#engineering-lifecycle-cli-setup)
-instead of duplicating their procedures.
+instead of duplicating their procedures. For relational data modeling,
+reuse the adopted [Relational Database Design](../skills/adopted/relational-database-design/SKILL.md)
+skill.
 
 ## Bounded work and communication
 

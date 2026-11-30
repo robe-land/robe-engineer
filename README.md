@@ -65,6 +65,11 @@ between the two originals. The adopted
 and optional template provide reusable documentation guidance; the skill's
 provenance and evaluation are recorded in
 [evaluations/specification-authoring.md](evaluations/specification-authoring.md).
+The adopted [Relational Database Design skill](skills/adopted/relational-database-design/SKILL.md),
+its [accepted ADR](docs/decisions/relational-database-design.md), and
+[model templates](skills/adopted/relational-database-design/templates/)
+provide reusable relational-modeling guidance while keeping runtime
+persistence owned by each service or consumer.
 The [Principal Software Engineer](agents/adopted/principal-software-engineer.agent.md)
 and [Software Engineer](agents/adopted/software-engineer.agent.md) agents
 separate technical leadership and design evaluation from scoped
@@ -72,8 +77,9 @@ implementation. Their reusable review, testing, and debt-assessment methods
 are in the [adopted skills](skills/adopted/README.md). Their source
 disposition is recorded in
 [evaluations/software-engineering-resources.md](evaluations/software-engineering-resources.md).
-The decisions directory contains the accepted architecture and lifecycle
-records; resource adoption does not publish or install these candidates.
+The decisions directory contains accepted architecture and lifecycle
+records. Adoption, publication, and local installation are distinct
+activities, recorded in the catalog and evaluation documents.
 
 ## Lifecycle
 
