@@ -1,15 +1,30 @@
 # Robe Engineering Capability Catalog
 
+<p align="center">
+  <img src=".github/assets/brand-banner.svg" alt="Robe Engineer - engineering enablement resources and practices" width="100%" />
+</p>
+
+<p align="center">
+  <img src=".github/assets/brand-icon.svg" alt="" width="34" height="34" />
+  <strong>Engineering Enablement</strong>
+</p>
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![PR CI](https://github.com/robe-land/robe-engineer/actions/workflows/verify.yml/badge.svg?event=pull_request)](https://github.com/robe-land/robe-engineer/actions/workflows/verify.yml)
 [![Declared Python requirement](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Frobe-land%2Frobe-engineer%2Fdevelop%2F.github%2Fbadges%2Fpython.json)](pyproject.toml)
 [![Top language](https://img.shields.io/github/languages/top/robe-land/robe-engineer)](https://github.com/robe-land/robe-engineer)
 [![Language count](https://img.shields.io/github/languages/count/robe-land/robe-engineer)](https://github.com/robe-land/robe-engineer)
 [![Last commit](https://img.shields.io/github/last-commit/robe-land/robe-engineer/develop)](https://github.com/robe-land/robe-engineer/commits/develop)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-64748B)](pyproject.toml)
+[![Copilot resources](https://img.shields.io/badge/Copilot-Agents%20and%20Skills-64748B)](catalog.json)
 
-A private, personal inventory of reusable Copilot skills, agents, and
+A personal inventory of reusable Copilot skills, agents, and
 instructions. The catalog describes capabilities; it does not install them,
 grant permissions, or replace their owning instructions.
+
+**Explore:** [Catalog](#contents) · [Ecosystem architecture](docs/architecture/robe-land-ecosystem.md) · [Lifecycle](#lifecycle) · [Engineering decisions](docs/decisions/)
+
+**Code and tests:** [Lifecycle CLI](src/eng_lifecycle/) · [Test suite](tests/)
 
 > Maintained by [Robe Land](https://github.com/robe-land).
 >
@@ -17,6 +32,8 @@ grant permissions, or replace their owning instructions.
 > materials retain their applicable licenses and copyright notices; see
 > the notices accompanying those materials and the repository's
 > third-party attribution index, where applicable.
+
+**Related repositories:** [Organization resources](https://github.com/robe-land/robe-land-org-config) · [Event platform](https://github.com/robe-land/robe-platform-event) · [Robe Land branding](https://github.com/robe-land/.github/tree/main/branding)
 
 ## Contents
 
