@@ -17,3 +17,6 @@ Current cross-repository skills include:
   prioritization and selective follow-up.
 - [Specification Authoring](specification-authoring/SKILL.md) for
   proportionate, verifiable specifications.
+- [Relational Database Design](relational-database-design/SKILL.md) for
+  requirements-driven relational modeling, approval, implementation, and
+  verification.
