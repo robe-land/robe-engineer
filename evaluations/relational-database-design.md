@@ -52,7 +52,13 @@ repository's MIT license.
 
 The canonical skill and supporting templates are maintained under
 `skills/adopted/relational-database-design/`; the accepted ADR is in
-`docs/decisions/relational-database-design.md`. Shared publication is a
-separate, versioned step through the established `robe-land/.github`
-mechanism. This record will be updated with the published tag and verified
-local installation evidence when that step completes.
+`docs/decisions/relational-database-design.md`. The skill and four supporting
+templates were published through the established `robe-land/.github` mechanism
+as [`relational-database-design-v1.0.0`](https://github.com/robe-land/.github/releases/tag/relational-database-design-v1.0.0),
+from canonical source commit `4a6f4283b7628c719b621e967c2b96b4245c1bf4`.
+
+The published skill was installed for GitHub Copilot at user scope, pinned to
+that tag, under `~/.copilot/skills/relational-database-design/`. The installed
+content was checked and includes `SKILL.md`, the MIT license, and all four
+templates; the installed skill retains the approved model-approval guidance
+and canonical ADR link.
