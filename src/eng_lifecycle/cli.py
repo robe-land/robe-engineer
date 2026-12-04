@@ -64,6 +64,132 @@ def json_text(value: object) -> str:
     return json.dumps(value, sort_keys=True, indent=2, ensure_ascii=False)
 
 
+def changed_paths(root: Path) -> list[str]:
+    output = run_git(
+        root,
+        ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+    ).stdout
+    records = output.split("\0")
+    if records and records[-1] == "":
+        records.pop()
+
+    paths = []
+    index = 0
+    while index < len(records):
+        record = records[index]
+        if len(record) < 4 or record[2] != " " or not record[3:]:
+            raise LifecycleError("Git returned malformed NUL-delimited status")
+        status = record[:2]
+        paths.append(record[3:])
+        index += 1
+        if "R" in status or "C" in status:
+            if index >= len(records) or not records[index]:
+                raise LifecycleError("Git returned an incomplete rename or copy status")
+            paths.append(records[index])
+            index += 1
+    return paths
+
+
+def working_tree_state(root: Path) -> dict[str, object]:
+    changes = dirty_porcelain(root).splitlines()
+    return {
+        "head": head_commit(root),
+        "worktree_clean": not changes,
+        "changes": changes,
+        "changed_paths": changed_paths(root),
+    }
+
+
+def validate_checkpoint_record(
+    record: dict[str, object], path: Path, root: Path, branch: str
+) -> None:
+    required = (
+        "schema",
+        "repository",
+        "branch",
+        "checkpoint_id",
+        "timestamp",
+        "recorded_git_state",
+        "completed_work",
+        "remaining_work",
+        "known_blockers",
+        "recommended_next_action",
+    )
+    missing = [key for key in required if key not in record]
+    if missing:
+        raise LifecycleError(
+            "Invalid checkpoint record; missing fields: " + ", ".join(missing)
+        )
+    if type(record["schema"]) is not int or record["schema"] != 1:
+        raise LifecycleError("Unsupported checkpoint record schema")
+    if record["repository"] != str(root) or record["branch"] != branch:
+        raise LifecycleError("Checkpoint record does not match the current feature")
+    checkpoint_id = record["checkpoint_id"]
+    if (
+        not isinstance(checkpoint_id, str)
+        or not re.fullmatch(r"[0-9a-f]{32}", checkpoint_id)
+        or path.stem != checkpoint_id
+    ):
+        raise LifecycleError("Checkpoint identifier is malformed")
+    timestamp = record["timestamp"]
+    if not isinstance(timestamp, str):
+        raise LifecycleError("Checkpoint timestamp is malformed")
+    try:
+        parsed_timestamp = datetime.fromisoformat(timestamp)
+        if parsed_timestamp.tzinfo is None:
+            raise ValueError("timezone missing")
+    except ValueError as error:
+        raise LifecycleError("Checkpoint timestamp is malformed") from error
+
+    state = record["recorded_git_state"]
+    if not isinstance(state, dict):
+        raise LifecycleError("Checkpoint Git state is malformed")
+    if (
+        not isinstance(state.get("head"), str)
+        or not state["head"]
+        or type(state.get("worktree_clean")) is not bool
+        or not isinstance(state.get("changes"), list)
+        or not all(isinstance(item, str) for item in state["changes"])
+        or not isinstance(state.get("changed_paths"), list)
+        or not all(isinstance(item, str) for item in state["changed_paths"])
+    ):
+        raise LifecycleError("Checkpoint Git state is malformed")
+    for field in ("completed_work", "remaining_work", "known_blockers"):
+        value = record[field]
+        if not isinstance(value, list) or not all(
+            isinstance(item, str) and item.strip() for item in value
+        ):
+            raise LifecycleError(f"Checkpoint {field} is malformed")
+    if (
+        not isinstance(record["recommended_next_action"], str)
+        or not record["recommended_next_action"].strip()
+    ):
+        raise LifecycleError("Checkpoint recommended next action is malformed")
+
+
+def latest_checkpoint(root: Path, branch: str) -> dict[str, object] | None:
+    directory = storage(root, branch) / "checkpoints"
+    if not directory.exists():
+        return None
+    if not directory.is_dir():
+        raise LifecycleError(f"Checkpoint storage is not a directory: {directory}")
+
+    records = []
+    for path in directory.glob("*.json"):
+        record = read_json(path)
+        validate_checkpoint_record(record, path, root, branch)
+        records.append(record)
+    if not records:
+        return None
+    return max(
+        records,
+        key=lambda record: (
+            datetime.fromisoformat(str(record["timestamp"])).astimezone(timezone.utc),
+            str(record["checkpoint_id"]),
+        ),
+    )
+
+
 def cmd_start(args: argparse.Namespace) -> int:
     root = repository_root(Path(args.repo))
     config = load_config(root)
@@ -124,19 +250,70 @@ def cmd_continue(args: argparse.Namespace) -> int:
         raise LifecycleError(
             f"Continue requires a {config.feature_prefix} feature branch"
         )
-    changes = dirty_porcelain(root).splitlines()
+    current_state = working_tree_state(root)
+    checkpoint = latest_checkpoint(root, branch)
+    if checkpoint is not None:
+        checkpoint = {
+            **checkpoint,
+            "current_git_state": current_state,
+            "git_state_matches": (
+                checkpoint["recorded_git_state"] == current_state
+            ),
+        }
     print(
         json_text(
             {
                 "repository": str(root),
                 "branch": branch,
                 "base": config.base,
-                "worktree_clean": not changes,
-                "changes": changes,
+                "worktree_clean": current_state["worktree_clean"],
+                "changes": current_state["changes"],
                 "ownership_verified": False,
+                "latest_checkpoint": checkpoint,
             }
         )
     )
+    return 0
+
+
+def cmd_checkpoint(args: argparse.Namespace) -> int:
+    root = repository_root(Path(args.repo))
+    config = load_config(root)
+    ensure_no_git_operation(root)
+    branch = current_branch(root)
+    feature = branch_name(args.feature, config.feature_prefix)
+    if branch != feature:
+        raise LifecycleError("Feature identifier does not match the current branch")
+    if not branch.startswith(config.feature_prefix):
+        raise LifecycleError(
+            f"Checkpoint requires a {config.feature_prefix} feature branch"
+        )
+    next_action = args.next_action.strip()
+    if not next_action:
+        raise LifecycleError("Recommended next action may not be empty")
+    work_items = {}
+    for field in ("completed", "remaining", "blocker"):
+        values = [value.strip() for value in getattr(args, field)]
+        if any(not value for value in values):
+            raise LifecycleError(f"Checkpoint {field} entries may not be empty")
+        work_items[field] = values
+
+    checkpoint_id = uuid.uuid4().hex
+    record = {
+        "schema": 1,
+        "repository": str(root),
+        "branch": branch,
+        "checkpoint_id": checkpoint_id,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "recorded_git_state": working_tree_state(root),
+        "completed_work": work_items["completed"],
+        "remaining_work": work_items["remaining"],
+        "known_blockers": work_items["blocker"],
+        "recommended_next_action": next_action,
+    }
+    path = storage(root, branch) / "checkpoints" / f"{checkpoint_id}.json"
+    record_hash = write_json(path, record)
+    print(json_text({**record, "metadata_sha256": record_hash}))
     return 0
 
 
@@ -775,6 +952,15 @@ def build_parser() -> argparse.ArgumentParser:
     continue_feature.add_argument("--repo", default=".")
     continue_feature.add_argument("--feature", required=True)
     continue_feature.set_defaults(handler=cmd_continue)
+
+    checkpoint = sub.add_parser("checkpoint")
+    checkpoint.add_argument("--repo", default=".")
+    checkpoint.add_argument("--feature", required=True)
+    checkpoint.add_argument("--completed", action="append", default=[])
+    checkpoint.add_argument("--remaining", action="append", default=[])
+    checkpoint.add_argument("--blocker", action="append", default=[])
+    checkpoint.add_argument("--next-action", required=True)
+    checkpoint.set_defaults(handler=cmd_checkpoint)
 
     verify_protection = sub.add_parser("verify-protection")
     verify_protection.add_argument("--repo", default=".")

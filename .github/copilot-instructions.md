@@ -105,6 +105,14 @@ do not log every action or impose arbitrary file-size thresholds. Track
 technical debt selectively through the repository's issue process when
 follow-up is useful, not as an automatic requirement.
 
+At an implementation handoff, use `eng-lifecycle checkpoint --repo . --feature
+<branch>` with repeated `--completed`, `--remaining`, and `--blocker` entries
+and a `--next-action`. Use `eng-lifecycle continue --repo . --feature
+<branch>` to retrieve the latest checkpoint. Checkpoints preserve progress
+notes and the Git state observed at recording time, not source contents; compare
+their recorded Git state with the current state before resuming. They are
+descriptive only and do not establish readiness, acceptance, or approval.
+
 Prompts should communicate the intended outcome, scope, and relevant
 constraints for the current increment. Do not require procedural prompt
 templates or initiate a subsequent increment automatically.
