@@ -321,6 +321,23 @@ eng-lifecycle architecture-review --repo . --feature <branch> \
   --reviewer "Reviewer" --evidence "Review findings and disposition"
 ```
 
+Run a configured focused verification operation without invoking the formal
+readiness gate:
+
+```sh
+eng-lifecycle verify-focused --repo . --feature <branch>
+```
+
+Configure its commands separately as `focused_verification_gate.commands` in
+`.github/lifecycle.json`. Each invocation stores a unique receipt under that
+feature's Git metadata, including command output and digest, timestamps,
+duration, exit status, outcome, and Git state before and after execution.
+Receipts preserve history and distinguish passed checks, failed checks,
+execution errors, and changes to Git state during execution. They are
+diagnostic records only: they do not modify formal lifecycle evidence or
+confer readiness, acceptance, or approval. The operation returns nonzero
+unless every check passes and Git state remains unchanged.
+
 An architectural decision of `changes-requested` cannot be approved. The
 architectural-review record, readiness evidence, and approval are bound to the
 candidate commit and tree, acceptance criteria, and quality policy. A new

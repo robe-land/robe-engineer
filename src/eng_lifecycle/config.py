@@ -58,8 +58,10 @@ class LifecycleConfig:
         commands = section.get("commands")
         if not isinstance(commands, list):
             raise LifecycleError(f"Configuration gate '{gate}.commands' must be an array")
-        if gate == "readiness_gate" and not commands:
-            raise LifecycleError("readiness_gate must contain at least one required check")
+        if gate in ("readiness_gate", "focused_verification_gate") and not commands:
+            raise LifecycleError(
+                f"{gate} must contain at least one required check"
+            )
         parsed: list[Check] = []
         for item in commands:
             authorization = None
@@ -192,4 +194,6 @@ def load_config(root: Path) -> LifecycleConfig:
     config.gate_commands("commit_gate")
     config.gate_commands("readiness_gate")
     config.gate_commands("integration_gate")
+    if "focused_verification_gate" in raw:
+        config.gate_commands("focused_verification_gate")
     return config

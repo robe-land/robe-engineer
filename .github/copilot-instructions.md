@@ -113,6 +113,10 @@ notes and the Git state observed at recording time, not source contents; compare
 their recorded Git state with the current state before resuming. They are
 descriptive only and do not establish readiness, acceptance, or approval.
 
+Use `eng-lifecycle verify-focused --repo . --feature <branch>` for configured
+targeted checks. Its per-feature receipts are diagnostic evidence only and do
+not replace readiness verification or alter formal lifecycle evidence.
+
 Prompts should communicate the intended outcome, scope, and relevant
 constraints for the current increment. Do not require procedural prompt
 templates or initiate a subsequent increment automatically.

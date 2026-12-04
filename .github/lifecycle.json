@@ -13,6 +13,20 @@
       "./scripts/verify"
     ]
   },
+  "focused_verification_gate": {
+    "commands": [
+      [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests",
+        "-p",
+        "test_lifecycle.py"
+      ]
+    ]
+  },
   "integration_gate": {
     "commands": []
   },

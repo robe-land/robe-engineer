@@ -59,6 +59,9 @@ class LifecycleTest(unittest.TestCase):
             "merge_strategy": "merge",
             "commit_gate": {"commands": ["python3 -c \"pass\""]},
             "readiness_gate": {"commands": [readiness]},
+            "focused_verification_gate": {
+                "commands": [["python3", "-c", "print('focused output')"]]
+            },
             "integration_gate": {"commands": []},
             "required_ci": [],
             "special_authorization": ["docker", "database"],
@@ -190,6 +193,32 @@ class LifecycleTest(unittest.TestCase):
                 ]
             )
         return result, json.loads(output.getvalue()) if output.getvalue() else {}
+
+    def focused_verify(
+            self, feature: str | None = None
+    ) -> tuple[int, dict[str, object]]:
+            output = io.StringIO()
+            with redirect_stdout(output):
+                result = main(
+                    [
+                        "verify-focused",
+                        "--repo",
+                        str(self.repo),
+                        "--feature",
+                        feature or self.feature,
+                    ]
+                )
+            return result, json.loads(output.getvalue()) if output.getvalue() else {}
+
+    def set_focused_commands(self, *commands: list[str]) -> None:
+            config_path = self.repo / ".github" / "lifecycle.json"
+            config = json.loads(config_path.read_text(encoding="utf-8"))
+            config["focused_verification_gate"] = {
+                "commands": list(commands),
+            }
+            config_path.write_text(
+                json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
+            )
 
     def test_continue_reports_and_preserves_feature_owned_changes(self) -> None:
         self.assertEqual(self.start(), 0)
@@ -423,6 +452,166 @@ class LifecycleTest(unittest.TestCase):
                 ]
             )
         self.assertEqual(status, 0)
+
+    def test_focused_verification_records_success_and_preserves_receipt_history(self) -> None:
+        self.assertEqual(self.start(), 0)
+
+        first_status, first_output = self.focused_verify()
+        second_status, second_output = self.focused_verify()
+
+        self.assertEqual((first_status, second_status), (0, 0))
+        first_path = Path(first_output["receipt_path"])
+        second_path = Path(second_output["receipt_path"])
+        self.assertTrue(first_path.is_file())
+        self.assertTrue(second_path.is_file())
+        self.assertNotEqual(first_output["receipt_id"], second_output["receipt_id"])
+        self.assertEqual(len(list(first_path.parent.glob("*.json"))), 2)
+
+        receipt = json.loads(first_path.read_text(encoding="utf-8"))
+        self.assertEqual(receipt["feature"], self.feature)
+        self.assertEqual(receipt["outcome"], "passed")
+        self.assertEqual(receipt["exit_code"], 0)
+        self.assertFalse(receipt["git_state_changed"])
+        self.assertEqual(receipt["git_state_before"], receipt["git_state_after"])
+        self.assertTrue(receipt["started_at"])
+        self.assertTrue(receipt["ended_at"])
+        self.assertGreaterEqual(receipt["duration_seconds"], 0)
+        command = receipt["commands"][0]
+        self.assertEqual(command["argv"], ["python3", "-c", "print('focused output')"])
+        self.assertEqual(command["outcome"], "passed")
+        self.assertEqual(command["exit_code"], 0)
+        self.assertEqual(command["stdout"], "focused output\n")
+        self.assertRegex(command["output_sha256"], r"^[0-9a-f]{64}$")
+        self.assertGreaterEqual(command["duration_seconds"], 0)
+
+    def test_focused_verification_distinguishes_failure_and_execution_error(self) -> None:
+        self.assertEqual(self.start(), 0)
+        self.set_focused_commands(
+            ["python3", "-c", "raise SystemExit(127)"],
+            ["eng-lifecycle-command-that-does-not-exist"],
+        )
+
+        status, output = self.focused_verify()
+
+        self.assertEqual(status, 1)
+        receipt = json.loads(Path(output["receipt_path"]).read_text(encoding="utf-8"))
+        self.assertEqual(receipt["outcome"], "execution_error")
+        failed, execution_error = receipt["commands"]
+        self.assertEqual(failed["outcome"], "failed")
+        self.assertEqual(failed["exit_code"], 127)
+        self.assertIsNone(failed["execution_error"])
+        self.assertEqual(execution_error["outcome"], "execution_error")
+        self.assertIsNone(execution_error["exit_code"])
+        self.assertTrue(execution_error["execution_error"])
+        self.assertNotEqual(failed["execution_error"], execution_error["execution_error"])
+
+    def test_focused_verification_flags_git_state_changed_during_execution(self) -> None:
+        self.assertEqual(self.start(), 0)
+        self.set_focused_commands(
+            [
+                "python3",
+                "-c",
+                "from pathlib import Path; Path('verification-output.txt').write_text('changed')",
+            ]
+        )
+
+        status, output = self.focused_verify()
+
+        self.assertEqual(status, 1)
+        receipt = json.loads(Path(output["receipt_path"]).read_text(encoding="utf-8"))
+        self.assertEqual(receipt["outcome"], "git_state_changed")
+        self.assertTrue(receipt["git_state_changed"])
+        self.assertEqual(receipt["commands"][0]["outcome"], "passed")
+        self.assertNotEqual(receipt["git_state_before"], receipt["git_state_after"])
+        self.assertEqual(
+            set(receipt["git_state_after"]["changed_paths"])
+            - set(receipt["git_state_before"]["changed_paths"]),
+            {"verification-output.txt"},
+        )
+
+    def test_focused_verification_receipts_are_isolated_by_feature(self) -> None:
+        self.assertEqual(self.start(), 0)
+        first_status, first_output = self.focused_verify()
+        self.assertEqual(first_status, 0)
+
+        other_feature = "feature/other"
+        run("git", "switch", "-c", other_feature, cwd=self.repo)
+        other_status, other_output = self.focused_verify(other_feature)
+
+        self.assertEqual(other_status, 0)
+        first_path = Path(first_output["receipt_path"])
+        other_path = Path(other_output["receipt_path"])
+        self.assertNotEqual(first_path.parent, other_path.parent)
+        self.assertEqual(len(list(first_path.parent.glob("*.json"))), 1)
+        self.assertEqual(len(list(other_path.parent.glob("*.json"))), 1)
+        self.assertEqual(
+            json.loads(other_path.read_text(encoding="utf-8"))["feature"],
+            other_feature,
+        )
+
+    def test_focused_verification_persistence_failure_preserves_prior_receipt(self) -> None:
+        self.assertEqual(self.start(), 0)
+        first_status, first_output = self.focused_verify()
+        self.assertEqual(first_status, 0)
+        receipt_directory = Path(first_output["receipt_path"]).parent
+        first_path = Path(first_output["receipt_path"])
+        first_contents = first_path.read_bytes()
+
+        error = io.StringIO()
+        with patch("eng_lifecycle.evidence.os.replace", side_effect=OSError("disk full")):
+            with redirect_stderr(error):
+                status, output = self.focused_verify()
+
+        self.assertEqual(status, 2)
+        self.assertEqual(output, {})
+        self.assertIn("disk full", error.getvalue())
+        self.assertEqual(first_path.read_bytes(), first_contents)
+        self.assertEqual(list(receipt_directory.glob("*.json")), [first_path])
+        self.assertEqual(list(receipt_directory.glob(".lifecycle-*")), [])
+
+    def test_focused_verification_does_not_modify_formal_lifecycle_evidence(self) -> None:
+        self.assertEqual(self.start(), 0)
+        self.assertEqual(self.commit(), 0)
+        result, criteria = self.review()
+        self.assertEqual(result, 0)
+        self.assertEqual(self.approve(criteria), 0)
+        feature_directory = storage(self.repo, self.feature)
+        evidence_paths = [
+            feature_directory / name
+            for name in (
+                "commit.json",
+                "evidence.json",
+                "review.json",
+                "architecture-review.json",
+                "approval.json",
+                "integration-evidence.json",
+                "post-integration.json",
+            )
+        ]
+        for path in evidence_paths[-2:]:
+            path.write_text(json.dumps({"sentinel": path.name}), encoding="utf-8")
+        before = {path: path.read_bytes() for path in evidence_paths}
+
+        status, output = self.focused_verify()
+
+        self.assertEqual(status, 0)
+        self.assertTrue(Path(output["receipt_path"]).is_file())
+        self.assertEqual({path: path.read_bytes() for path in evidence_paths}, before)
+
+    def test_focused_verification_requires_configuration(self) -> None:
+        self.assertEqual(self.start(), 0)
+        config_path = self.repo / ".github" / "lifecycle.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        del config["focused_verification_gate"]
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+
+        error = io.StringIO()
+        with redirect_stderr(error):
+            status, output = self.focused_verify()
+
+        self.assertEqual(status, 2)
+        self.assertEqual(output, {})
+        self.assertIn("not configured", error.getvalue())
 
     def test_continue_requires_the_existing_current_feature_branch(self) -> None:
         self.assertEqual(self.start(), 0)
