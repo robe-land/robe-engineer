@@ -4,6 +4,7 @@ import argparse
 import json
 import re
 import sys
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,6 +16,7 @@ from .evidence import (
     feature_storage_dir,
     run_command,
     sha256_bytes,
+    sha256_json,
     write_json,
 )
 from .gitops import (
@@ -64,6 +66,28 @@ def json_text(value: object) -> str:
     return json.dumps(value, sort_keys=True, indent=2, ensure_ascii=False)
 
 
+_FOCUSED_FINGERPRINT_EXCLUDED_DIRECTORIES = frozenset(
+    {
+        ".cache",
+        ".mypy_cache",
+        ".nox",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".tox",
+        ".venv",
+        "__pycache__",
+        "build",
+        "coverage",
+        "dist",
+        "env",
+        "node_modules",
+        "target",
+        "vendor",
+        "venv",
+    }
+)
+
+
 def changed_paths(root: Path) -> list[str]:
     output = run_git(
         root,
@@ -97,6 +121,83 @@ def working_tree_state(root: Path) -> dict[str, object]:
         "worktree_clean": not changes,
         "changes": changes,
         "changed_paths": changed_paths(root),
+    }
+
+
+def focused_git_state(root: Path) -> dict[str, object]:
+    return {
+        "branch": current_branch(root),
+        **working_tree_state(root),
+    }
+
+
+def focused_content_fingerprint(
+    root: Path, explicitly_included_paths: list[str]
+) -> dict[str, object]:
+    try:
+        tracked = run_git(root, ["ls-files", "--cached", "-z"]).stdout.split("\0")
+        untracked = run_git(
+            root, ["ls-files", "--others", "--exclude-standard", "-z"]
+        ).stdout.split("\0")
+    except (GitError, UnicodeError) as error:
+        raise LifecycleError(
+            f"Unable to enumerate focused verification inputs: {error}"
+        ) from error
+
+    explicit_paths = set(explicitly_included_paths)
+    paths = {
+        path
+        for path in (*tracked, *untracked, *explicit_paths)
+        if path
+        and (
+            path in explicit_paths
+            or not (
+                set(Path(path).parts)
+                & _FOCUSED_FINGERPRINT_EXCLUDED_DIRECTORIES
+            )
+        )
+    }
+    manifest = []
+    for relative_path in sorted(paths):
+        path = root.joinpath(*relative_path.split("/"))
+        try:
+            if path.is_symlink():
+                link_target = str(path.readlink())
+                resolved = path.resolve(strict=True)
+                kind = "symlink"
+            else:
+                link_target = None
+                resolved = path.resolve(strict=True)
+                kind = "file"
+            if not resolved.is_relative_to(root) or not resolved.is_file():
+                raise LifecycleError(
+                    f"Focused verification input is not an in-repository file: "
+                    f"{relative_path}"
+                )
+            entry = {
+                "path": relative_path,
+                "kind": kind,
+                "sha256": sha256_bytes(resolved.read_bytes()),
+            }
+            if link_target is not None:
+                entry["link_target"] = link_target
+            manifest.append(entry)
+        except (OSError, RuntimeError, UnicodeError) as error:
+            raise LifecycleError(
+                f"Unable to fingerprint focused verification input "
+                f"{relative_path}: {error}"
+            ) from error
+
+    try:
+        digest = sha256_json(manifest)
+    except UnicodeError as error:
+        raise LifecycleError(
+            f"Unable to fingerprint focused verification inputs: {error}"
+        ) from error
+    return {
+        "algorithm": "sha256",
+        "digest": digest,
+        "file_count": len(manifest),
     }
 
 
@@ -315,6 +416,152 @@ def cmd_checkpoint(args: argparse.Namespace) -> int:
     record_hash = write_json(path, record)
     print(json_text({**record, "metadata_sha256": record_hash}))
     return 0
+
+
+def cmd_verify_focused(args: argparse.Namespace) -> int:
+    root = repository_root(Path(args.repo))
+    config = load_config(root)
+    branch = feature_branch(root, config.feature_prefix, args.feature)
+    ensure_no_git_operation(root)
+    if "focused_verification_gate" not in config.raw:
+        raise LifecycleError("Focused verification is not configured")
+    checks = config.gate_commands("focused_verification_gate")
+    missing_authorizations = sorted(
+        {
+            check.authorization
+            for check in checks
+            if check.authorization and check.authorization not in args.authorize
+        }
+    )
+    if missing_authorizations:
+        raise LifecycleError(
+            "Focused verification requires authorization: "
+            + ", ".join(missing_authorizations)
+        )
+
+    started_at = datetime.now(timezone.utc).isoformat()
+    started = time.monotonic()
+    git_state_before = focused_git_state(root)
+    explicitly_included_paths = config.focused_fingerprint_ignored_inputs
+    fingerprint_scope = {
+        "tracked_files": True,
+        "nonignored_untracked_files": True,
+        "excluded_directory_names": sorted(
+            _FOCUSED_FINGERPRINT_EXCLUDED_DIRECTORIES
+        ),
+        "explicit_ignored_inputs": explicitly_included_paths,
+    }
+    content_fingerprint_before = None
+    content_fingerprint_after = None
+    content_fingerprint_error = None
+    results = []
+    try:
+        content_fingerprint_before = focused_content_fingerprint(
+            root, explicitly_included_paths
+        )
+    except LifecycleError as error:
+        content_fingerprint_error = str(error)
+
+    if content_fingerprint_error is None:
+        for check in checks:
+            result = run_command(
+                root,
+                check.argv,
+                non_interactive=True,
+                capture_execution_error=True,
+            )
+            if result["execution_error"] is not None:
+                result["outcome"] = "execution_error"
+            elif result["exit_code"] == 0:
+                result["outcome"] = "passed"
+            else:
+                result["outcome"] = "failed"
+            result["authorization"] = check.authorization
+            result["output_sha256"] = sha256_json(
+                {"stdout": result["stdout"], "stderr": result["stderr"]}
+            )
+            results.append(result)
+        try:
+            content_fingerprint_after = focused_content_fingerprint(
+                root, explicitly_included_paths
+            )
+        except LifecycleError as error:
+            content_fingerprint_error = str(error)
+
+    git_state_after = focused_git_state(root)
+    git_state_changed = git_state_before != git_state_after
+    content_fingerprint_changed = (
+        None
+        if content_fingerprint_before is None
+        or content_fingerprint_after is None
+        else content_fingerprint_before["digest"]
+        != content_fingerprint_after["digest"]
+    )
+    if content_fingerprint_error is not None:
+        outcome = "input_fingerprint_error"
+    elif git_state_changed:
+        outcome = "git_state_changed"
+    elif content_fingerprint_changed:
+        outcome = "input_content_changed"
+    elif any(result["outcome"] == "execution_error" for result in results):
+        outcome = "execution_error"
+    elif any(result["outcome"] == "failed" for result in results):
+        outcome = "failed"
+    else:
+        outcome = "passed"
+    exit_code = (
+        2 if outcome == "input_fingerprint_error" else 0 if outcome == "passed" else 1
+    )
+    receipt_id = uuid.uuid4().hex
+    receipt = {
+        "schema": 1,
+        "repository": str(root),
+        "feature": branch,
+        "receipt_id": receipt_id,
+        "started_at": started_at,
+        "ended_at": datetime.now(timezone.utc).isoformat(),
+        "duration_seconds": round(time.monotonic() - started, 6),
+        "git_state_before": git_state_before,
+        "git_state_after": git_state_after,
+        "git_state_changed": git_state_changed,
+        "content_fingerprint_scope": fingerprint_scope,
+        "content_fingerprint_before": content_fingerprint_before,
+        "content_fingerprint_after": content_fingerprint_after,
+        "content_fingerprint_changed": content_fingerprint_changed,
+        "content_fingerprint_error": content_fingerprint_error,
+        "commands": results,
+        "outcome": outcome,
+        "exit_code": exit_code,
+    }
+    path = storage(root, branch) / "focused-verification" / f"{receipt_id}.json"
+    if path.exists():
+        raise LifecycleError("Focused verification receipt identifier already exists")
+    record_hash = write_json(path, receipt)
+    print(
+        json_text(
+            {
+                "feature": branch,
+                "receipt_id": receipt_id,
+                "receipt_path": str(path),
+                "outcome": outcome,
+                "exit_code": exit_code,
+                "git_state_changed": git_state_changed,
+                "content_fingerprint_changed": content_fingerprint_changed,
+                "content_fingerprint_error": content_fingerprint_error,
+                "commands": [
+                    {
+                        "argv": result["argv"],
+                        "outcome": result["outcome"],
+                        "exit_code": result["exit_code"],
+                        "output_sha256": result["output_sha256"],
+                    }
+                    for result in results
+                ],
+                "metadata_sha256": record_hash,
+            }
+        )
+    )
+    return exit_code
 
 
 def cmd_commit(args: argparse.Namespace) -> int:
@@ -961,6 +1208,12 @@ def build_parser() -> argparse.ArgumentParser:
     checkpoint.add_argument("--blocker", action="append", default=[])
     checkpoint.add_argument("--next-action", required=True)
     checkpoint.set_defaults(handler=cmd_checkpoint)
+
+    verify_focused = sub.add_parser("verify-focused")
+    verify_focused.add_argument("--repo", default=".")
+    verify_focused.add_argument("--feature", required=True)
+    verify_focused.add_argument("--authorize", action="append", default=[])
+    verify_focused.set_defaults(handler=cmd_verify_focused)
 
     verify_protection = sub.add_parser("verify-protection")
     verify_protection.add_argument("--repo", default=".")

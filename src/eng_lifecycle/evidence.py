@@ -27,9 +27,16 @@ def feature_storage_dir(repo_git_dir: Path, feature: str) -> Path:
     return repo_git_dir / "engineering-lifecycle" / feature_hash
 
 
-def run_command(cwd: Path, argv: list[str], *, non_interactive: bool = False) -> dict[str, Any]:
+def run_command(
+    cwd: Path,
+    argv: list[str],
+    *,
+    non_interactive: bool = False,
+    capture_execution_error: bool = False,
+) -> dict[str, Any]:
     started = time.monotonic()
     started_at = datetime.now(timezone.utc).isoformat()
+    execution_error = None
     try:
         completed = subprocess.run(
             argv,
@@ -43,10 +50,11 @@ def run_command(cwd: Path, argv: list[str], *, non_interactive: bool = False) ->
         stdout = completed.stdout
         stderr = completed.stderr
     except OSError as error:
-        exit_code = 127
+        exit_code = None if capture_execution_error else 127
         stdout = ""
         stderr = str(error)
-    return {
+        execution_error = str(error)
+    result = {
         "argv": argv,
         "started_at": started_at,
         "ended_at": datetime.now(timezone.utc).isoformat(),
@@ -55,6 +63,9 @@ def run_command(cwd: Path, argv: list[str], *, non_interactive: bool = False) ->
         "stdout": stdout,
         "stderr": stderr,
     }
+    if capture_execution_error:
+        result["execution_error"] = execution_error
+    return result
 
 
 def write_json(path: Path, value: dict[str, Any]) -> str:

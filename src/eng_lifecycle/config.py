@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import shlex
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 
@@ -35,6 +35,50 @@ class LifecycleConfig:
         return str(self.raw["merge_strategy"])
 
     @property
+    def focused_fingerprint_ignored_inputs(self) -> list[str]:
+        gate = self.raw.get("focused_verification_gate")
+        if not isinstance(gate, dict):
+            return []
+        paths = gate.get("fingerprint_ignored_inputs", [])
+        if not isinstance(paths, list):
+            raise LifecycleError(
+                "focused_verification_gate.fingerprint_ignored_inputs must be an array"
+            )
+        validated: list[str] = []
+        seen: set[str] = set()
+        for path in paths:
+            if (
+                not isinstance(path, str)
+                or not path
+                or path.strip() != path
+                or "\x00" in path
+                or "\\" in path
+            ):
+                raise LifecycleError(
+                    "focused_verification_gate.fingerprint_ignored_inputs entries "
+                    "must be non-empty repository-relative paths"
+                )
+            posix_path = PurePosixPath(path)
+            if (
+                posix_path.is_absolute()
+                or PureWindowsPath(path).drive
+                or str(posix_path) != path
+                or any(part in ("", ".", "..", ".git") for part in posix_path.parts)
+            ):
+                raise LifecycleError(
+                    "focused_verification_gate.fingerprint_ignored_inputs entries "
+                    "must be normalized paths inside the repository"
+                )
+            if path in seen:
+                raise LifecycleError(
+                    "focused_verification_gate.fingerprint_ignored_inputs entries "
+                    "must be unique"
+                )
+            seen.add(path)
+            validated.append(path)
+        return validated
+
+    @property
     def protected_branches(self) -> dict[str, list[str]]:
         section = self.raw.get("branch_protection")
         branches = section.get("branches") if isinstance(section, dict) else None
@@ -58,8 +102,10 @@ class LifecycleConfig:
         commands = section.get("commands")
         if not isinstance(commands, list):
             raise LifecycleError(f"Configuration gate '{gate}.commands' must be an array")
-        if gate == "readiness_gate" and not commands:
-            raise LifecycleError("readiness_gate must contain at least one required check")
+        if gate in ("readiness_gate", "focused_verification_gate") and not commands:
+            raise LifecycleError(
+                f"{gate} must contain at least one required check"
+            )
         parsed: list[Check] = []
         for item in commands:
             authorization = None
@@ -192,4 +238,7 @@ def load_config(root: Path) -> LifecycleConfig:
     config.gate_commands("commit_gate")
     config.gate_commands("readiness_gate")
     config.gate_commands("integration_gate")
+    if "focused_verification_gate" in raw:
+        config.gate_commands("focused_verification_gate")
+        config.focused_fingerprint_ignored_inputs
     return config

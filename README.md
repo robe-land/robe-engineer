@@ -321,6 +321,43 @@ eng-lifecycle architecture-review --repo . --feature <branch> \
   --reviewer "Reviewer" --evidence "Review findings and disposition"
 ```
 
+Run a configured focused verification operation without invoking the formal
+readiness gate:
+
+```sh
+eng-lifecycle verify-focused --repo . --feature <branch>
+```
+
+Configure its commands separately as `focused_verification_gate.commands` in
+`.github/lifecycle.json`. Each invocation stores a unique receipt under that
+feature's Git metadata, including command output and digest, timestamps,
+duration, exit status, outcome, and Git state before and after execution.
+Receipts preserve history and distinguish passed checks, failed checks,
+execution errors, and changes to Git state during execution. They are
+diagnostic records only: they do not modify formal lifecycle evidence or
+confer readiness, acceptance, or approval. The operation returns nonzero
+unless every check passes and Git state remains unchanged.
+
+Receipts also include before-and-after SHA-256 content fingerprints. By
+default, the fingerprint scope is all tracked files and nonignored untracked
+files, except paths under dependency, virtual-environment, cache, build, and
+coverage directories named `.venv`, `venv`, `env`, `node_modules`, `vendor`,
+`__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.tox`, `.nox`,
+`.cache`, `build`, `dist`, `coverage`, and `target`. Add exact repository-
+relative paths to `focused_verification_gate.fingerprint_ignored_inputs` to
+include ignored verification inputs; globs, absolute paths, and paths outside
+the repository are not accepted. Explicit paths override the directory
+exclusions and must resolve to files inside the repository. In-repository
+symlinks are fingerprinted with their link target and target-file contents;
+external, dangling, or non-file symlinks fail closed.
+
+If the initial fingerprint cannot be established, the configured checks are
+not run. If fingerprinting fails after execution, the receipt records the
+error and cannot report success. Matching fingerprints do not establish an
+immutable execution environment and may miss transient changes that occur and
+are reverted between snapshots; they also do not cover runtime dependencies,
+environment state, or files outside the declared scope.
+
 An architectural decision of `changes-requested` cannot be approved. The
 architectural-review record, readiness evidence, and approval are bound to the
 candidate commit and tree, acceptance criteria, and quality policy. A new

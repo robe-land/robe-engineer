@@ -113,6 +113,15 @@ notes and the Git state observed at recording time, not source contents; compare
 their recorded Git state with the current state before resuming. They are
 descriptive only and do not establish readiness, acceptance, or approval.
 
+Use `eng-lifecycle verify-focused --repo . --feature <branch>` for configured
+targeted checks. Its per-feature receipts are diagnostic evidence only and do
+not replace readiness verification or alter formal lifecycle evidence. Receipts
+fingerprint tracked and nonignored untracked inputs, excluding common
+dependency, virtual-environment, cache, and generated-output directories;
+configure exact ignored inputs with
+`focused_verification_gate.fingerprint_ignored_inputs`. Matching fingerprints
+do not establish immutable execution or detect every transient mutation.
+
 Prompts should communicate the intended outcome, scope, and relevant
 constraints for the current increment. Do not require procedural prompt
 templates or initiate a subsequent increment automatically.
