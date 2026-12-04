@@ -64,20 +64,39 @@ def json_text(value: object) -> str:
     return json.dumps(value, sort_keys=True, indent=2, ensure_ascii=False)
 
 
+def changed_paths(root: Path) -> list[str]:
+    output = run_git(
+        root,
+        ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+    ).stdout
+    records = output.split("\0")
+    if records and records[-1] == "":
+        records.pop()
+
+    paths = []
+    index = 0
+    while index < len(records):
+        record = records[index]
+        if len(record) < 4 or record[2] != " " or not record[3:]:
+            raise LifecycleError("Git returned malformed NUL-delimited status")
+        status = record[:2]
+        paths.append(record[3:])
+        index += 1
+        if "R" in status or "C" in status:
+            if index >= len(records) or not records[index]:
+                raise LifecycleError("Git returned an incomplete rename or copy status")
+            paths.append(records[index])
+            index += 1
+    return paths
+
+
 def working_tree_state(root: Path) -> dict[str, object]:
     changes = dirty_porcelain(root).splitlines()
-    changed_paths = []
-    for change in changes:
-        path = change[3:]
-        if " -> " in path:
-            changed_paths.extend(path.split(" -> ", 1))
-        elif path:
-            changed_paths.append(path)
     return {
         "head": head_commit(root),
         "worktree_clean": not changes,
         "changes": changes,
-        "changed_paths": changed_paths,
+        "changed_paths": changed_paths(root),
     }
 
 

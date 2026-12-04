@@ -236,6 +236,47 @@ class LifecycleTest(unittest.TestCase):
         self.assertTrue(checkpoint["git_state_matches"])
         self.assertEqual(path.read_bytes(), before)
 
+    def test_checkpoint_preserves_ordinary_filename_containing_arrow(self) -> None:
+        self.assertEqual(self.start(), 0)
+        path = self.repo / "ordinary -> filename.txt"
+        path.write_text("untracked\n", encoding="utf-8")
+
+        result, saved = self.checkpoint(remaining=("Track the new file",))
+
+        self.assertEqual(result, 0)
+        self.assertEqual(
+            saved["recorded_git_state"]["changed_paths"],
+            ["ordinary -> filename.txt"],
+        )
+
+    def test_checkpoint_includes_both_paths_for_actual_rename(self) -> None:
+        self.assertEqual(self.start(), 0)
+        (self.repo / "old file.txt").write_text("rename content\n", encoding="utf-8")
+        run("git", "add", "old file.txt", cwd=self.repo)
+        run("git", "commit", "-m", "Add rename source", cwd=self.repo)
+        run("git", "mv", "old file.txt", "new file.txt", cwd=self.repo)
+
+        result, saved = self.checkpoint(remaining=("Review the renamed file",))
+
+        self.assertEqual(result, 0)
+        self.assertEqual(
+            set(saved["recorded_git_state"]["changed_paths"]),
+            {"old file.txt", "new file.txt"},
+        )
+
+    def test_checkpoint_preserves_whitespace_and_special_characters_in_paths(self) -> None:
+        self.assertEqual(self.start(), 0)
+        paths = ("space dir/odd\t#[]%.txt", "unicode-é.txt")
+        for value in paths:
+            path = self.repo / value
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("untracked\n", encoding="utf-8")
+
+        result, saved = self.checkpoint(remaining=("Review special paths",))
+
+        self.assertEqual(result, 0)
+        self.assertEqual(set(saved["recorded_git_state"]["changed_paths"]), set(paths))
+
     def test_checkpoint_history_is_preserved_and_isolated_by_feature(self) -> None:
         self.assertEqual(self.start(), 0)
         first_result, first = self.checkpoint(completed=("First increment",))
@@ -353,8 +394,12 @@ class LifecycleTest(unittest.TestCase):
                 "review.json",
                 "architecture-review.json",
                 "approval.json",
+                "integration-evidence.json",
+                "post-integration.json",
             )
         ]
+        for path in evidence_paths[-2:]:
+            path.write_text(json.dumps({"sentinel": path.name}), encoding="utf-8")
         before = {path: path.read_bytes() for path in evidence_paths}
 
         result, _ = self.checkpoint(
