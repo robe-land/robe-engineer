@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import shlex
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 
@@ -33,6 +33,50 @@ class LifecycleConfig:
     @property
     def merge_strategy(self) -> str:
         return str(self.raw["merge_strategy"])
+
+    @property
+    def focused_fingerprint_ignored_inputs(self) -> list[str]:
+        gate = self.raw.get("focused_verification_gate")
+        if not isinstance(gate, dict):
+            return []
+        paths = gate.get("fingerprint_ignored_inputs", [])
+        if not isinstance(paths, list):
+            raise LifecycleError(
+                "focused_verification_gate.fingerprint_ignored_inputs must be an array"
+            )
+        validated: list[str] = []
+        seen: set[str] = set()
+        for path in paths:
+            if (
+                not isinstance(path, str)
+                or not path
+                or path.strip() != path
+                or "\x00" in path
+                or "\\" in path
+            ):
+                raise LifecycleError(
+                    "focused_verification_gate.fingerprint_ignored_inputs entries "
+                    "must be non-empty repository-relative paths"
+                )
+            posix_path = PurePosixPath(path)
+            if (
+                posix_path.is_absolute()
+                or PureWindowsPath(path).drive
+                or str(posix_path) != path
+                or any(part in ("", ".", "..", ".git") for part in posix_path.parts)
+            ):
+                raise LifecycleError(
+                    "focused_verification_gate.fingerprint_ignored_inputs entries "
+                    "must be normalized paths inside the repository"
+                )
+            if path in seen:
+                raise LifecycleError(
+                    "focused_verification_gate.fingerprint_ignored_inputs entries "
+                    "must be unique"
+                )
+            seen.add(path)
+            validated.append(path)
+        return validated
 
     @property
     def protected_branches(self) -> dict[str, list[str]]:
@@ -196,4 +240,5 @@ def load_config(root: Path) -> LifecycleConfig:
     config.gate_commands("integration_gate")
     if "focused_verification_gate" in raw:
         config.gate_commands("focused_verification_gate")
+        config.focused_fingerprint_ignored_inputs
     return config

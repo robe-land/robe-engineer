@@ -60,7 +60,8 @@ class LifecycleTest(unittest.TestCase):
             "commit_gate": {"commands": ["python3 -c \"pass\""]},
             "readiness_gate": {"commands": [readiness]},
             "focused_verification_gate": {
-                "commands": [["python3", "-c", "print('focused output')"]]
+                "commands": [["python3", "-c", "print('focused output')"]],
+                "fingerprint_ignored_inputs": [],
             },
             "integration_gate": {"commands": []},
             "required_ci": [],
@@ -213,12 +214,23 @@ class LifecycleTest(unittest.TestCase):
     def set_focused_commands(self, *commands: list[str]) -> None:
             config_path = self.repo / ".github" / "lifecycle.json"
             config = json.loads(config_path.read_text(encoding="utf-8"))
+            gate = config["focused_verification_gate"]
+            ignored_inputs = gate.get("fingerprint_ignored_inputs", [])
             config["focused_verification_gate"] = {
                 "commands": list(commands),
+                "fingerprint_ignored_inputs": ignored_inputs,
             }
             config_path.write_text(
                 json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
             )
+
+    def set_focused_ignored_inputs(self, *paths: str) -> None:
+        config_path = self.repo / ".github" / "lifecycle.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["focused_verification_gate"]["fingerprint_ignored_inputs"] = list(paths)
+        config_path.write_text(
+            json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
+        )
 
     def test_continue_reports_and_preserves_feature_owned_changes(self) -> None:
         self.assertEqual(self.start(), 0)
@@ -473,6 +485,14 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(receipt["exit_code"], 0)
         self.assertFalse(receipt["git_state_changed"])
         self.assertEqual(receipt["git_state_before"], receipt["git_state_after"])
+        self.assertEqual(
+            receipt["content_fingerprint_before"],
+            receipt["content_fingerprint_after"],
+        )
+        self.assertFalse(receipt["content_fingerprint_changed"])
+        self.assertEqual(
+            receipt["content_fingerprint_before"]["algorithm"], "sha256"
+        )
         self.assertTrue(receipt["started_at"])
         self.assertTrue(receipt["ended_at"])
         self.assertGreaterEqual(receipt["duration_seconds"], 0)
@@ -521,6 +541,7 @@ class LifecycleTest(unittest.TestCase):
         receipt = json.loads(Path(output["receipt_path"]).read_text(encoding="utf-8"))
         self.assertEqual(receipt["outcome"], "git_state_changed")
         self.assertTrue(receipt["git_state_changed"])
+        self.assertTrue(receipt["content_fingerprint_changed"])
         self.assertEqual(receipt["commands"][0]["outcome"], "passed")
         self.assertNotEqual(receipt["git_state_before"], receipt["git_state_after"])
         self.assertEqual(
@@ -528,6 +549,102 @@ class LifecycleTest(unittest.TestCase):
             - set(receipt["git_state_before"]["changed_paths"]),
             {"verification-output.txt"},
         )
+
+    def test_focused_verification_detects_dirty_file_content_change_with_same_git_state(
+        self,
+    ) -> None:
+        self.assertEqual(self.start(), 0)
+        tracked_path = self.repo / "README.md"
+        tracked_path.write_text("dirty before verification\n", encoding="utf-8")
+        self.set_focused_commands(
+            [
+                "python3",
+                "-c",
+                "from pathlib import Path; Path('README.md').write_text('dirty after verification\\n')",
+            ]
+        )
+        status_before = run(
+            "git", "status", "--porcelain=v1", "--untracked-files=all", cwd=self.repo
+        ).stdout
+
+        status, output = self.focused_verify()
+
+        status_after = run(
+            "git", "status", "--porcelain=v1", "--untracked-files=all", cwd=self.repo
+        ).stdout
+        self.assertEqual(status, 1)
+        receipt = json.loads(Path(output["receipt_path"]).read_text(encoding="utf-8"))
+        self.assertEqual(status_before, status_after)
+        self.assertEqual(receipt["git_state_before"], receipt["git_state_after"])
+        self.assertFalse(receipt["git_state_changed"])
+        self.assertTrue(receipt["content_fingerprint_changed"])
+        self.assertEqual(receipt["outcome"], "input_content_changed")
+
+    def test_focused_verification_detects_configured_ignored_input_change(self) -> None:
+        self.assertEqual(self.start(), 0)
+        ignored_path = self.repo / "ignored-verification-input.txt"
+        exclude_path = self.repo / ".git" / "info" / "exclude"
+        exclude_path.write_text(
+            exclude_path.read_text(encoding="utf-8")
+            + "\n/ignored-verification-input.txt\n",
+            encoding="utf-8",
+        )
+        ignored_path.write_text("before\n", encoding="utf-8")
+        self.assertEqual(
+            run(
+                "git",
+                "check-ignore",
+                "--quiet",
+                str(ignored_path),
+                cwd=self.repo,
+                check=False,
+            ).returncode,
+            0,
+        )
+        self.set_focused_ignored_inputs("ignored-verification-input.txt")
+        self.set_focused_commands(
+            [
+                "python3",
+                "-c",
+                "from pathlib import Path; Path('ignored-verification-input.txt').write_text('after\\n')",
+            ]
+        )
+
+        status, output = self.focused_verify()
+
+        receipt = json.loads(Path(output["receipt_path"]).read_text(encoding="utf-8"))
+        self.assertEqual(status, 1)
+        self.assertEqual(receipt["git_state_before"], receipt["git_state_after"])
+        self.assertFalse(receipt["git_state_changed"])
+        self.assertTrue(receipt["content_fingerprint_changed"])
+        self.assertEqual(receipt["outcome"], "input_content_changed")
+        self.assertEqual(
+            receipt["content_fingerprint_scope"]["explicit_ignored_inputs"],
+            ["ignored-verification-input.txt"],
+        )
+
+    def test_focused_verification_fails_closed_when_input_fingerprint_fails(self) -> None:
+        self.assertEqual(self.start(), 0)
+        self.set_focused_ignored_inputs("missing-verification-input.txt")
+        self.set_focused_commands(
+            [
+                "python3",
+                "-c",
+                "from pathlib import Path; Path('verification-command-ran.txt').write_text('ran')",
+            ]
+        )
+
+        status, output = self.focused_verify()
+
+        self.assertEqual(status, 2)
+        receipt = json.loads(Path(output["receipt_path"]).read_text(encoding="utf-8"))
+        self.assertEqual(receipt["outcome"], "input_fingerprint_error")
+        self.assertIsNone(receipt["content_fingerprint_before"])
+        self.assertIsNone(receipt["content_fingerprint_after"])
+        self.assertIsNone(receipt["content_fingerprint_changed"])
+        self.assertIn("missing-verification-input.txt", receipt["content_fingerprint_error"])
+        self.assertEqual(receipt["commands"], [])
+        self.assertFalse((self.repo / "verification-command-ran.txt").exists())
 
     def test_focused_verification_receipts_are_isolated_by_feature(self) -> None:
         self.assertEqual(self.start(), 0)

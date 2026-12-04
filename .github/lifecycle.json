@@ -25,7 +25,8 @@
         "-p",
         "test_lifecycle.py"
       ]
-    ]
+    ],
+    "fingerprint_ignored_inputs": []
   },
   "integration_gate": {
     "commands": []
