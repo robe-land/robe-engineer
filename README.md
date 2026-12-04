@@ -260,9 +260,9 @@ Install the repository pre-commit hook separately:
 sh scripts/install-hooks.sh
 ```
 
-The CLI stores only review evidence and approval metadata under Git's
-actual git directory. It derives branch, commit, worktree, review, and
-candidate state from Git. Routine development uses the existing checkout;
+The CLI stores lifecycle evidence and implementation checkpoint metadata
+under Git's actual git directory. It derives branch, commit, worktree, review,
+and candidate state from Git. Routine development uses the existing checkout;
 the CLI does not create linked worktrees. `start` is for new work: it reuses a
 clean generated local-only branch when one is checked out. Otherwise, it
 requires a clean checkout of the configured base, fast-forwards it from
@@ -272,14 +272,33 @@ unrelated branch.
 
 `continue --repo . --feature <branch>` resumes work on the existing current
 feature branch, including with uncommitted changes. It reports the worktree
-changes without staging or modifying them. Establish that changes belong to
+changes without staging or modifying them, and returns the latest saved
+implementation checkpoint when one exists. Establish that changes belong to
 the active feature before editing or committing; if ownership is uncertain,
 preserve the changes and ask only about that ambiguity. Use scoped commits and
 do not include unrelated paths. The CLI refuses a pre-populated index.
-Readiness review still requires a clean committed candidate, so unresolved
-unrelated work must be kept out of the candidate without stashing or resetting
-it. `resume` remains exclusively for recovering an interrupted
-post-approval integration.
+
+Save an implementation handoff on the current feature branch:
+
+```sh
+eng-lifecycle checkpoint --repo . --feature <branch> \
+  --completed "Implemented the input validation" \
+  --remaining "Add coverage for malformed input" \
+  --blocker "Waiting for the fixture update" \
+  --next-action "Add the malformed-input test"
+```
+
+Repeat `--completed`, `--remaining`, and `--blocker` for additional entries;
+omit `--blocker` when there are no known blockers. Each call creates a
+uniquely identified record under that feature's lifecycle metadata and
+preserves earlier checkpoints. The record includes its timestamp, Git HEAD,
+working-tree state, and changed paths. `continue` presents that recorded Git
+state separately from the current Git state and reports whether they match.
+Checkpoints do not stage or modify source files, capture file contents, or
+confer readiness, acceptance, or approval. Readiness review still requires a
+clean committed candidate, so unresolved unrelated work must be kept out of
+the candidate without stashing or resetting it. `resume` remains exclusively
+for recovering an interrupted post-approval integration.
 
 The repository's `.github/lifecycle.json` defines commands as shell-like
 strings or argument arrays, executed directly without a shell. Readiness

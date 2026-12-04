@@ -146,11 +146,38 @@ class LifecycleTest(unittest.TestCase):
             ]
         )
 
-    def test_continue_reports_and_preserves_feature_owned_changes(self) -> None:
-        self.assertEqual(self.start(), 0)
-        path = self.repo / "feature.txt"
-        path.write_text("pending feature work\n", encoding="utf-8")
-        before = path.read_text(encoding="utf-8")
+    def checkpoint(
+        self,
+        *,
+        feature: str | None = None,
+        completed: tuple[str, ...] = (),
+        remaining: tuple[str, ...] = (),
+        blockers: tuple[str, ...] = (),
+        next_action: str = "Continue implementation",
+    ) -> tuple[int, dict[str, object]]:
+        args = [
+            "checkpoint",
+            "--repo",
+            str(self.repo),
+            "--feature",
+            feature or self.feature,
+            "--next-action",
+            next_action,
+        ]
+        for value in completed:
+            args.extend(["--completed", value])
+        for value in remaining:
+            args.extend(["--remaining", value])
+        for value in blockers:
+            args.extend(["--blocker", value])
+        output = io.StringIO()
+        with redirect_stdout(output):
+            result = main(args)
+        return result, json.loads(output.getvalue()) if output.getvalue() else {}
+
+    def continue_feature(
+        self, feature: str | None = None
+    ) -> tuple[int, dict[str, object]]:
         output = io.StringIO()
         with redirect_stdout(output):
             result = main(
@@ -159,16 +186,198 @@ class LifecycleTest(unittest.TestCase):
                     "--repo",
                     str(self.repo),
                     "--feature",
-                    self.feature,
+                    feature or self.feature,
                 ]
             )
-        report = json.loads(output.getvalue())
+        return result, json.loads(output.getvalue()) if output.getvalue() else {}
+
+    def test_continue_reports_and_preserves_feature_owned_changes(self) -> None:
+        self.assertEqual(self.start(), 0)
+        path = self.repo / "feature.txt"
+        path.write_text("pending feature work\n", encoding="utf-8")
+        before = path.read_text(encoding="utf-8")
+        result, report = self.continue_feature()
 
         self.assertEqual(result, 0)
         self.assertFalse(report["worktree_clean"])
         self.assertFalse(report["ownership_verified"])
         self.assertTrue(any("feature.txt" in change for change in report["changes"]))
         self.assertEqual(path.read_text(encoding="utf-8"), before)
+
+    def test_checkpoint_saves_and_retrieves_uncommitted_work(self) -> None:
+        self.assertEqual(self.start(), 0)
+        path = self.repo / "feature.txt"
+        path.write_text("pending feature work\n", encoding="utf-8")
+        before = path.read_bytes()
+
+        result, saved = self.checkpoint(
+            completed=("Added the first behavior",),
+            remaining=("Handle the empty input case",),
+            blockers=("Waiting for a test fixture",),
+            next_action="Add the empty-input test",
+        )
+        self.assertEqual(result, 0)
+        self.assertEqual(saved["branch"], self.feature)
+        self.assertRegex(saved["checkpoint_id"], r"^[0-9a-f]{32}$")
+        self.assertEqual(saved["completed_work"], ["Added the first behavior"])
+        self.assertEqual(saved["remaining_work"], ["Handle the empty input case"])
+        self.assertEqual(saved["known_blockers"], ["Waiting for a test fixture"])
+        self.assertFalse(saved["recorded_git_state"]["worktree_clean"])
+        self.assertEqual(
+            saved["recorded_git_state"]["changed_paths"], ["feature.txt"]
+        )
+        self.assertEqual(path.read_bytes(), before)
+
+        result, continued = self.continue_feature()
+        checkpoint = continued["latest_checkpoint"]
+        self.assertEqual(result, 0)
+        self.assertEqual(checkpoint["checkpoint_id"], saved["checkpoint_id"])
+        self.assertEqual(checkpoint["recorded_git_state"], checkpoint["current_git_state"])
+        self.assertTrue(checkpoint["git_state_matches"])
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_checkpoint_history_is_preserved_and_isolated_by_feature(self) -> None:
+        self.assertEqual(self.start(), 0)
+        first_result, first = self.checkpoint(completed=("First increment",))
+        second_result, second = self.checkpoint(completed=("Second increment",))
+        self.assertEqual((first_result, second_result), (0, 0))
+        first_directory = storage(self.repo, self.feature) / "checkpoints"
+        self.assertEqual(len(list(first_directory.glob("*.json"))), 2)
+
+        other_feature = "feature/other"
+        run("git", "switch", "-c", other_feature, cwd=self.repo)
+        other_result, other = self.checkpoint(
+            feature=other_feature, completed=("Independent feature",)
+        )
+        self.assertEqual(other_result, 0)
+        self.assertNotEqual(
+            storage(self.repo, self.feature), storage(self.repo, other_feature)
+        )
+
+        run("git", "switch", self.feature, cwd=self.repo)
+        result, continued = self.continue_feature()
+        self.assertEqual(result, 0)
+        self.assertEqual(
+            continued["latest_checkpoint"]["checkpoint_id"],
+            second["checkpoint_id"],
+        )
+        self.assertNotEqual(
+            continued["latest_checkpoint"]["checkpoint_id"],
+            first["checkpoint_id"],
+        )
+
+        run("git", "switch", other_feature, cwd=self.repo)
+        result, continued = self.continue_feature(other_feature)
+        self.assertEqual(result, 0)
+        self.assertEqual(
+            continued["latest_checkpoint"]["checkpoint_id"],
+            other["checkpoint_id"],
+        )
+
+    def test_checkpoint_reports_changed_head_separately_from_recorded_state(self) -> None:
+        self.assertEqual(self.start(), 0)
+        result, saved = self.checkpoint(remaining=("Finish the change",))
+        self.assertEqual(result, 0)
+        (self.repo / "later.txt").write_text("committed after checkpoint\n", encoding="utf-8")
+        run("git", "add", "later.txt", cwd=self.repo)
+        run("git", "commit", "-m", "Commit after checkpoint", cwd=self.repo)
+
+        result, continued = self.continue_feature()
+        checkpoint = continued["latest_checkpoint"]
+        self.assertEqual(result, 0)
+        self.assertEqual(
+            checkpoint["recorded_git_state"]["head"],
+            saved["recorded_git_state"]["head"],
+        )
+        self.assertNotEqual(
+            checkpoint["recorded_git_state"]["head"],
+            checkpoint["current_git_state"]["head"],
+        )
+        self.assertFalse(checkpoint["git_state_matches"])
+
+    def test_continue_reports_missing_and_malformed_checkpoints(self) -> None:
+        self.assertEqual(self.start(), 0)
+        result, report = self.continue_feature()
+        self.assertEqual(result, 0)
+        self.assertIsNone(report["latest_checkpoint"])
+
+        checkpoint_directory = storage(self.repo, self.feature) / "checkpoints"
+        checkpoint_directory.mkdir(parents=True)
+        (checkpoint_directory / "broken.json").write_text(
+            json.dumps({"schema": 1}), encoding="utf-8"
+        )
+        error = io.StringIO()
+        with redirect_stderr(error):
+            result, report = self.continue_feature()
+        self.assertEqual(result, 2)
+        self.assertEqual(report, {})
+        self.assertIn("Invalid checkpoint record", error.getvalue())
+
+    def test_interrupted_checkpoint_write_preserves_prior_record(self) -> None:
+        self.assertEqual(self.start(), 0)
+        result, first = self.checkpoint(completed=("Prior checkpoint",))
+        self.assertEqual(result, 0)
+        checkpoint_directory = storage(self.repo, self.feature) / "checkpoints"
+        first_path = checkpoint_directory / f"{first['checkpoint_id']}.json"
+        first_contents = first_path.read_bytes()
+
+        with patch(
+            "eng_lifecycle.evidence.os.replace", side_effect=KeyboardInterrupt
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                self.checkpoint(completed=("Interrupted checkpoint",))
+
+        self.assertEqual(first_path.read_bytes(), first_contents)
+        self.assertEqual(
+            [path.name for path in checkpoint_directory.iterdir()],
+            [first_path.name],
+        )
+        result, continued = self.continue_feature()
+        self.assertEqual(result, 0)
+        self.assertEqual(
+            continued["latest_checkpoint"]["checkpoint_id"],
+            first["checkpoint_id"],
+        )
+
+    def test_checkpoint_does_not_modify_readiness_or_approval_evidence(self) -> None:
+        self.assertEqual(self.start(), 0)
+        self.assertEqual(self.commit(), 0)
+        result, criteria = self.review()
+        self.assertEqual(result, 0)
+        self.assertEqual(self.approve(criteria), 0)
+        feature_directory = storage(self.repo, self.feature)
+        evidence_paths = [
+            feature_directory / name
+            for name in (
+                "evidence.json",
+                "review.json",
+                "architecture-review.json",
+                "approval.json",
+            )
+        ]
+        before = {path: path.read_bytes() for path in evidence_paths}
+
+        result, _ = self.checkpoint(
+            completed=("Record a post-readiness implementation note",)
+        )
+        self.assertEqual(result, 0)
+        self.assertEqual(
+            {path: path.read_bytes() for path in evidence_paths}, before
+        )
+        output = io.StringIO()
+        with redirect_stdout(output):
+            status = main(
+                [
+                    "status",
+                    "--repo",
+                    str(self.repo),
+                    "--feature",
+                    self.feature,
+                    "--criteria-file",
+                    str(criteria),
+                ]
+            )
+        self.assertEqual(status, 0)
 
     def test_continue_requires_the_existing_current_feature_branch(self) -> None:
         self.assertEqual(self.start(), 0)
