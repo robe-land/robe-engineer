@@ -5,9 +5,10 @@ deployment views. Each diagram has an editable Mermaid source beside its SVG.
 These are documentation views, not runtime specifications; accepted ADRs and
 the owning repositories remain authoritative.
 
-The [Robe Land ecosystem strategy](../robe-land-ecosystem-strategy.md)
+The [Robe Land ecosystem strategy](https://github.com/robe-land/.github/blob/main/docs/robe-land-ecosystem-strategy.md)
 describes portfolio direction. The [engineering governance strategy](../engineering-governance-strategy.md)
-defines its delivery maturity phases and current governance obligations.
+defines Robe Engineer's delivery maturity phases and current governance
+obligations.
 
 ## Diagrams
 

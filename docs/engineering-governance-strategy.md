@@ -30,9 +30,9 @@ The strategy follows five principles:
 The accepted [ecosystem architecture](./architecture/robe-land-ecosystem.md)
 and [organizational architecture and repository taxonomy](./decisions/organizational-architecture-and-repository-taxonomy.md)
 remain authoritative for capability relationships, ownership, and boundaries.
-The [Robe Land ecosystem strategy](./robe-land-ecosystem-strategy.md) records
-the broader product-portfolio direction and distinguishes current
-commitments from aspirations.
+The [Robe Land ecosystem strategy](https://github.com/robe-land/.github/blob/main/docs/robe-land-ecosystem-strategy.md)
+is authoritative for portfolio direction; this document remains authoritative
+for Robe Engineer's maturity phases and governance obligations.
 This strategy creates no repository, deployment, or service boundary.
 
 ## Phase 1 — Disciplined, production-quality delivery
