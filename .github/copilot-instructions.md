@@ -125,6 +125,28 @@ important planned work, and P3 for explicitly deferred candidates. Use P0
 only for an actual critical response; do not imply deadlines or authorization
 that an issue does not have.
 
+Use the board statuses consistently: `Backlog` means not started or explicitly
+deferred; `Ready` means prerequisites for the next step are met, not that an
+issue itself authorizes work; `In Progress` means work is underway or a
+meaningful increment is integrated; `In Review` means a candidate is awaiting
+engineering review; `Owner Acceptance` means the required engineering review
+is complete and evidence is awaiting the authorized owner's decision; `Blocked`
+means a documented dependency, decision, or authorization prevents the next
+step; and `Done` means the commitment's acceptance criteria are complete with
+integration and acceptance evidence. A merged pull request can be a completed
+increment without completing its parent issue. Do not mark an issue `Done`,
+`In Review`, or `Owner Acceptance` based only on related work or an assumed
+approval.
+
+Reconcile status and dependency changes throughout the engineering lifecycle:
+when work starts, when a candidate is created, at readiness and architecture
+review, when owner acceptance is requested or recorded, after integration, and
+at handoff. Keep blocked reasons and outstanding acceptance criteria visible
+in the existing issue; board status is tracking, not evidence of a lifecycle
+gate or permission to proceed. Maintain saved views for implementation status,
+priority, workstream, owner acceptance, and completed work, keeping their
+filters aligned with the status model and the corresponding board fields.
+
 Keep the sources of truth distinct: record approved decisions in authoritative
 repository artifacts and link them from issues; use GitHub issues for
 outstanding implementation commitments, acceptance work, and follow-up. An
