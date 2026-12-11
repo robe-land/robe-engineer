@@ -38,6 +38,13 @@
       "license": null,
       "notes": "The ADR, skill, instruction text, and templates are independently authored from user-approved relational database engineering requirements; no third-party source is used."
     },
+    "backlog-grooming-requirements": {
+      "kind": "user_approved_requirements",
+      "location": null,
+      "upstream_url": null,
+      "license": null,
+      "notes": "The project-scoped skill is independently authored from user-approved backlog-grooming requirements and existing Robe Land Implementation Board governance; no third-party source is used."
+    },
     "robe-engineering-adr-generator": {
       "kind": "committed_repository_file",
       "location": "~/Projects/robe-engineering/agents/adr-generator.agent.md",
@@ -82,6 +89,7 @@
     }
   },
   "capabilities": [
+    {"id":"backlog-grooming","name":"Backlog Grooming","type":"skill","source":"backlog-grooming-requirements","revision":"working-tree candidate","scope":"repository:robe-engineer; Robe Land Implementation Board","status":"adopted","location":".github/skills/backlog-grooming/SKILL.md","canonical_source":".github/skills/backlog-grooming/SKILL.md","customization":"Project-scoped procedure; existing board semantics and priorities remain authoritative; review defaults to recommendations unless updates are requested","overlaps":["robe-engineer-copilot-instructions"],"evaluation_record":"evaluations/backlog-grooming.md","review_notes":"Repository-scoped skill; not published or installed outside robe-engineer."},
     {"id":"robe-feature-lifecycle","name":"feature-lifecycle","type":"skill","source":"robe-event-platform","revision":"9fb6f87","scope":"repository:robe-platform-event","status":"adopted","location":"~/Projects/robe-event-platform/.github/skills/feature-lifecycle/SKILL.md","customization":"Adapted from Mailflow for Robe conventions","overlaps":["mailflow-feature-lifecycle","create-pull-request"],"review_notes":"Repository verification and review policy remain authoritative."},
     {"id":"mailflow-feature-lifecycle","name":"feature-lifecycle","type":"skill","source":"mailflow","revision":"c7a199c","scope":"repository:mailflow","status":"adopted","location":"~/Projects/mailflow/.github/skills/feature-lifecycle/SKILL.md","customization":"Repository-specific","overlaps":["robe-feature-lifecycle","create-pull-request"],"review_notes":"Mailflow verification and authorization boundaries differ."},
     {"id":"mailflow-verify-workflow","name":"verify-workflow","type":"skill","source":"mailflow","revision":"25400d3","scope":"repository:mailflow","status":"adopted","location":"~/Projects/mailflow/.github/skills/verify-workflow/SKILL.md","customization":"Repository-specific","overlaps":["mailflow-workflow-instructions"],"review_notes":"Offline and isolated verification; no implicit live Gmail authorization."},
