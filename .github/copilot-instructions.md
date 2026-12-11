@@ -105,6 +105,42 @@ do not log every action or impose arbitrary file-size thresholds. Track
 technical debt selectively through the repository's issue process when
 follow-up is useful, not as an automatic requirement.
 
+## Implementation board and knowledge promotion
+
+Maintain the organization-level
+[Robe Land — Implementation Board](https://github.com/orgs/robe-land/projects/1)
+as a continuous view of outstanding implementation commitments across their
+owning repositories. At the start and handoff of relevant work, reconcile the
+board and open issues in the affected repositories before creating issues.
+Reuse and update an existing issue when it already captures the commitment;
+create an issue only for a distinct, actionable gap. Preserve issue bodies,
+acceptance criteria, and existing dependencies when adding or organizing
+items.
+
+Use the board's `Product Delivery`, `Robe Engineer`, `Robe Land`, and
+`Production Readiness` workstreams, its built-in status, and its `Priority`
+field. Keep status evidence-based and current. Prioritize from approved
+milestone and release impact: P1 for current delivery or release gates, P2 for
+important planned work, and P3 for explicitly deferred candidates. Use P0
+only for an actual critical response; do not imply deadlines or authorization
+that an issue does not have.
+
+Keep the sources of truth distinct: record approved decisions in authoritative
+repository artifacts and link them from issues; use GitHub issues for
+outstanding implementation commitments, acceptance work, and follow-up. An
+issue or board entry does not approve a decision or authorize implementation.
+Do not change or integrate an application candidate merely to organize the
+board.
+
+Promote knowledge only when it is reusable beyond the originating task.
+Capture a concise, broadly applicable invariant in these instructions; use a
+focused skill for a repeatable, multi-step procedure. Keep product-specific
+decisions and unsettled choices in their owning artifacts, link to those
+sources instead of copying them into shared guidance, and do not create
+reusable rules from an unverified assumption. Make instruction and skill
+changes through the owning repository's normal branch, verification, and
+review lifecycle.
+
 At an implementation handoff, use `eng-lifecycle checkpoint --repo . --feature
 <branch>` with repeated `--completed`, `--remaining`, and `--blocker` entries
 and a `--next-action`. Use `eng-lifecycle continue --repo . --feature
