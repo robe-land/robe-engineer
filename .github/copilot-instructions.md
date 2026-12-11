@@ -154,6 +154,12 @@ issue or board entry does not approve a decision or authorize implementation.
 Do not change or integrate an application candidate merely to organize the
 board.
 
+For periodic or event-driven grooming, invoke the
+[Backlog Grooming skill](./skills/backlog-grooming/SKILL.md) by name in Copilot
+Chat and specify either the review cadence and scope or the triggering event
+and affected workstreams or items. For example: "Run backlog-grooming for a
+periodic, recommendation-only review of the Implementation Board."
+
 Promote knowledge only when it is reusable beyond the originating task.
 Capture a concise, broadly applicable invariant in these instructions; use a
 focused skill for a repeatable, multi-step procedure. Keep product-specific
