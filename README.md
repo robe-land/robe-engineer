@@ -44,6 +44,8 @@ grant permissions, or replace their owning instructions.
 - [skills/sources/](skills/sources/): candidate skill sources with recorded provenance.
 - [skills/adopted/](skills/adopted/): canonical sources for approved reusable skills.
 - [docs/decisions/](docs/decisions/): shared engineering decisions.
+- [Shared Application Experience Standard](docs/standards/shared-application-experience-standard.md):
+  reusable application navigation and workspace behavior.
 - [.github/copilot-instructions.md](.github/copilot-instructions.md): persistent repository instructions.
 - [prompts/](prompts/): reusable prompt templates.
 

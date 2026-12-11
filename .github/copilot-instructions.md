@@ -64,6 +64,12 @@ Follow accepted decisions and authoritative contracts rather than restating
 or silently changing them. Consider security and other quality attributes
 when they are material to the change.
 
+For reusable application navigation and workspace context, follow the
+[Robe Land Shared Application Experience
+Standard](../docs/standards/shared-application-experience-standard.md).
+Products retain ownership of their destinations, capability mappings, and
+visual design; do not duplicate those product-specific decisions here.
+
 For material relational schema changes, follow the
 [Relational Database Design ADR](../docs/decisions/relational-database-design.md).
 Before implementation, document both logical and physical models, complete
