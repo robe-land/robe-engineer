@@ -175,6 +175,29 @@ reusable rules from an unverified assumption. Make instruction and skill
 changes through the owning repository's normal branch, verification, and
 review lifecycle.
 
+## Engineering artifact quality
+
+Treat issue and pull request titles and bodies, technical documentation, and
+other generated engineering artifacts as durable, user-facing records. Before
+publishing or updating one:
+
+- Keep the current definition concise and internally consistent. State its
+  objective, approved scope, constraints, dependencies, deliverables, and
+  observable acceptance checks where relevant. Move superseded decisions to
+  comments or authoritative history instead of leaving contradictory
+  instructions in the current definition.
+- Use actual line breaks and valid Markdown structure. Do not serialize
+  newline escapes as literal `\n`, create oversized headings from malformed
+  syntax, or rely on API success as proof of presentation.
+- Keep changing status, child-task counts, effort, and progress in native
+  issue relationships and Project fields rather than duplicating them in
+  descriptive text.
+- Read back saved content and inspect the rendered GitHub issue or pull
+  request, including headings, lists, links, relationships, and fields. For
+  repository Markdown, use available preview or validation tooling. Do not
+  add a new dependency or process when existing capabilities provide
+  sufficient evidence.
+
 At an implementation handoff, use `eng-lifecycle checkpoint --repo . --feature
 <branch>` with repeated `--completed`, `--remaining`, and `--blocker` entries
 and a `--next-action`. Use `eng-lifecycle continue --repo . --feature
