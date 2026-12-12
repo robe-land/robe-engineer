@@ -111,6 +111,70 @@ do not log every action or impose arbitrary file-size thresholds. Track
 technical debt selectively through the repository's issue process when
 follow-up is useful, not as an automatic requirement.
 
+## Implementation board and knowledge promotion
+
+Maintain the organization-level
+[Robe Land — Implementation Board](https://github.com/orgs/robe-land/projects/1)
+as a continuous view of outstanding implementation commitments across their
+owning repositories. At the start and handoff of relevant work, reconcile the
+board and open issues in the affected repositories before creating issues.
+Reuse and update an existing issue when it already captures the commitment;
+create an issue only for a distinct, actionable gap. Preserve issue bodies,
+acceptance criteria, and existing dependencies when adding or organizing
+items.
+
+Use the board's `Product Delivery`, `Robe Engineer`, `Robe Land`, and
+`Production Readiness` workstreams, its built-in status, and its `Priority`
+field. Keep status evidence-based and current. Prioritize from approved
+milestone and release impact: P1 for current delivery or release gates, P2 for
+important planned work, and P3 for explicitly deferred candidates. Use P0
+only for an actual critical response; do not imply deadlines or authorization
+that an issue does not have.
+
+Use the board statuses consistently: `Backlog` means not started or explicitly
+deferred; `Ready` means prerequisites for the next step are met, not that an
+issue itself authorizes work; `In Progress` means work is underway or a
+meaningful increment is integrated; `In Review` means a candidate is awaiting
+engineering review; `Owner Acceptance` means the required engineering review
+is complete and evidence is awaiting the authorized owner's decision; `Blocked`
+means a documented dependency, decision, or authorization prevents the next
+step; and `Done` means the commitment's acceptance criteria are complete with
+integration and acceptance evidence. A merged pull request can be a completed
+increment without completing its parent issue. Do not mark an issue `Done`,
+`In Review`, or `Owner Acceptance` based only on related work or an assumed
+approval.
+
+Reconcile status and dependency changes throughout the engineering lifecycle:
+when work starts, when a candidate is created, at readiness and architecture
+review, when owner acceptance is requested or recorded, after integration, and
+at handoff. Keep blocked reasons and outstanding acceptance criteria visible
+in the existing issue; board status is tracking, not evidence of a lifecycle
+gate or permission to proceed. Maintain saved views for implementation status,
+priority, workstream, owner acceptance, and completed work, keeping their
+filters aligned with the status model and the corresponding board fields.
+
+Keep the sources of truth distinct: record approved decisions in authoritative
+repository artifacts and link them from issues; use GitHub issues for
+outstanding implementation commitments, acceptance work, and follow-up. An
+issue or board entry does not approve a decision or authorize implementation.
+Do not change or integrate an application candidate merely to organize the
+board.
+
+For periodic or event-driven grooming, invoke the
+[Backlog Grooming skill](./skills/backlog-grooming/SKILL.md) by name in Copilot
+Chat and specify either the review cadence and scope or the triggering event
+and affected workstreams or items. For example: "Run backlog-grooming for a
+periodic, recommendation-only review of the Implementation Board."
+
+Promote knowledge only when it is reusable beyond the originating task.
+Capture a concise, broadly applicable invariant in these instructions; use a
+focused skill for a repeatable, multi-step procedure. Keep product-specific
+decisions and unsettled choices in their owning artifacts, link to those
+sources instead of copying them into shared guidance, and do not create
+reusable rules from an unverified assumption. Make instruction and skill
+changes through the owning repository's normal branch, verification, and
+review lifecycle.
+
 At an implementation handoff, use `eng-lifecycle checkpoint --repo . --feature
 <branch>` with repeated `--completed`, `--remaining`, and `--blocker` entries
 and a `--next-action`. Use `eng-lifecycle continue --repo . --feature

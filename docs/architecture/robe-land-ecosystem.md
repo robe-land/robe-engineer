@@ -53,6 +53,42 @@ These implementation notes are a point-in-time summary, not new service
 contracts or a replacement for the owning repositories' status documents.
 Recheck those documents before treating a capability as implemented.
 
+## Ecosystem administration and identity direction
+
+The architecture must distinguish Robe Land ecosystem administration from
+each product's platform administration. These commitments set boundaries for
+future design; detailed responsibilities and operating mechanisms remain
+open.
+
+- Ecosystem administration requires aggregated visibility into product
+  health, operational telemetry, security posture, and cost. Define the
+  minimum useful aggregation, freshness and coverage, access controls,
+  privacy and minimization, and audit requirements. Access to aggregate
+  signals alone does not grant access to product-level records or product
+  administration.
+- Product platform administration remains responsible for authorization and
+  administrative actions within its product. Ecosystem privileges do not
+  automatically inherit product roles or bypass product authorization; any
+  cross-scope access must be explicit, limited, and auditable.
+- Firebase Authentication and Identity Platform are evaluation candidates
+  only for ecosystem-wide identity covering single registration,
+  cross-product sign-on, account linking, and shared account management. No
+  provider or shared-account model is selected by this commitment. If
+  authentication is shared, each product continues to make and enforce its
+  own account and resource-authorization decisions.
+- Until a separate architecture decision is accepted, existing product
+  identity designs remain in force. In particular, this evaluation does not
+  change Robe Games' product account model or its approved Firebase
+  Authentication and application-authorization boundaries.
+
+The responsibility model and aggregated-visibility requirements are tracked
+in [robe-land/.github#15](https://github.com/robe-land/.github/issues/15);
+Firebase's ecosystem identity suitability is tracked in
+[robe-land/.github#16](https://github.com/robe-land/.github/issues/16). This
+direction authorizes no implementation, provider upgrade or purchase,
+central telemetry deployment, account migration, or product-candidate
+changes.
+
 ## Existing decisions
 
 This overview illustrates the accepted
