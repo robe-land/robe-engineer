@@ -338,6 +338,20 @@ diagnostic records only: they do not modify formal lifecycle evidence or
 confer readiness, acceptance, or approval. The operation returns nonzero
 unless every check passes and Git state remains unchanged.
 
+Collect a complete, read-only snapshot of a GitHub organization Project and
+identify mechanical reconciliation candidates:
+
+```sh
+eng-lifecycle project-reconcile --owner robe-land --number 1
+```
+
+The command paginates Project items and returns JSON containing linked issue
+metadata, single-select fields, and candidate discrepancies. It never mutates
+GitHub. It does not infer which issues missing from the Project should have
+cards; missing-card coverage is reported as unassessed without an explicit
+issue-eligibility scope. Partial GraphQL responses and incomplete pagination
+are errors, not successful partial snapshots.
+
 Receipts also include before-and-after SHA-256 content fingerprints. By
 default, the fingerprint scope is all tracked files and nonignored untracked
 files, except paths under dependency, virtual-environment, cache, build, and

@@ -6,6 +6,7 @@ import re
 import subprocess
 import uuid
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from time import monotonic, sleep
 from typing import Iterator
@@ -72,6 +73,352 @@ def gh_json(root: Path, args: list[str]) -> object:
         if not isinstance(errors, list) or errors:
             raise LifecycleError("GitHub returned errors; state cannot be verified")
     return result
+
+
+PROJECT_RECONCILIATION_QUERY = """
+query($owner: String!, $number: Int!, $cursor: String) {
+  organization(login: $owner) {
+    projectV2(number: $number) {
+      id
+      title
+      url
+      updatedAt
+      items(first: 100, after: $cursor) {
+        nodes {
+          id
+          isArchived
+          fieldValues(first: 100) {
+            nodes {
+              __typename
+              ... on ProjectV2ItemFieldSingleSelectValue {
+                name
+                field {
+                  ... on ProjectV2SingleSelectField {
+                    name
+                  }
+                }
+              }
+            }
+            pageInfo {
+              hasNextPage
+              endCursor
+            }
+          }
+          content {
+            __typename
+            ... on Issue {
+              id
+              number
+              title
+              state
+              updatedAt
+              url
+              repository {
+                nameWithOwner
+              }
+            }
+            ... on PullRequest {
+              id
+              number
+              title
+              state
+              updatedAt
+              url
+              repository {
+                nameWithOwner
+              }
+            }
+          }
+        }
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+      }
+    }
+  }
+}
+"""
+
+
+def project_reconciliation(
+    root: Path, owner: str, number: int
+) -> dict[str, object]:
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", owner):
+        raise LifecycleError("Project owner is malformed")
+    if number < 1:
+        raise LifecycleError("Project number must be positive")
+
+    host, _, _ = origin_repository(root)
+    cursor: str | None = None
+    seen_cursors: set[str] = set()
+    seen_item_ids: set[str] = set()
+    project_record: dict[str, str] | None = None
+    items: list[dict[str, object]] = []
+
+    while True:
+        args = [
+            "api",
+            "graphql",
+            "--hostname",
+            host,
+            "-f",
+            f"query={PROJECT_RECONCILIATION_QUERY}",
+            "-f",
+            f"owner={owner}",
+            "-F",
+            f"number={number}",
+        ]
+        if cursor is not None:
+            args.extend(["-f", f"cursor={cursor}"])
+        response = gh_json(root, args)
+        if not isinstance(response, dict):
+            raise LifecycleError("GitHub returned an invalid Project response")
+        data = response.get("data")
+        organization = data.get("organization") if isinstance(data, dict) else None
+        project = (
+            organization.get("projectV2")
+            if isinstance(organization, dict)
+            else None
+        )
+        if not isinstance(project, dict):
+            raise LifecycleError(
+                "Project is unavailable or inaccessible; state cannot be verified"
+            )
+
+        identity = {
+            key: project.get(key)
+            for key in ("id", "title", "url", "updatedAt")
+        }
+        if not all(isinstance(value, str) and value for value in identity.values()):
+            raise LifecycleError("GitHub returned incomplete Project metadata")
+        if project_record is None:
+            project_record = {key: str(value) for key, value in identity.items()}
+        elif identity["id"] != project_record["id"]:
+            raise LifecycleError("Project identity changed during pagination")
+
+        connection = project.get("items")
+        if not isinstance(connection, dict):
+            raise LifecycleError("GitHub returned an invalid Project item connection")
+        nodes = connection.get("nodes")
+        page_info = connection.get("pageInfo")
+        if (
+            not isinstance(nodes, list)
+            or not isinstance(page_info, dict)
+            or type(page_info.get("hasNextPage")) is not bool
+        ):
+            raise LifecycleError("GitHub returned incomplete Project pagination data")
+
+        for node in nodes:
+            if not isinstance(node, dict):
+                raise LifecycleError("GitHub returned an invalid Project item")
+            item_id = node.get("id")
+            archived = node.get("isArchived")
+            if (
+                not isinstance(item_id, str)
+                or not item_id
+                or item_id in seen_item_ids
+                or type(archived) is not bool
+            ):
+                raise LifecycleError("GitHub returned ambiguous Project item data")
+            seen_item_ids.add(item_id)
+
+            field_values = node.get("fieldValues")
+            if not isinstance(field_values, dict):
+                raise LifecycleError("GitHub returned invalid Project field values")
+            field_nodes = field_values.get("nodes")
+            field_page = field_values.get("pageInfo")
+            if (
+                not isinstance(field_nodes, list)
+                or not isinstance(field_page, dict)
+                or type(field_page.get("hasNextPage")) is not bool
+            ):
+                raise LifecycleError("GitHub returned incomplete Project field values")
+            if field_page["hasNextPage"]:
+                raise LifecycleError(
+                    "Project item has more than 100 field values; "
+                    "complete reconciliation is unavailable"
+                )
+
+            fields: dict[str, str] = {}
+            for field_value in field_nodes:
+                if not isinstance(field_value, dict):
+                    raise LifecycleError("GitHub returned an invalid Project field")
+                if field_value.get("__typename") != "ProjectV2ItemFieldSingleSelectValue":
+                    continue
+                field = field_value.get("field")
+                field_name = field.get("name") if isinstance(field, dict) else None
+                value = field_value.get("name")
+                if (
+                    not isinstance(field_name, str)
+                    or not field_name
+                    or not isinstance(value, str)
+                    or not value
+                    or field_name in fields
+                ):
+                    raise LifecycleError("GitHub returned ambiguous Project field data")
+                fields[field_name] = value
+
+            content = node.get("content")
+            content_record: dict[str, object] | None = None
+            if content is not None:
+                if not isinstance(content, dict):
+                    raise LifecycleError("GitHub returned invalid Project item content")
+                content_type = content.get("__typename")
+                if not isinstance(content_type, str):
+                    raise LifecycleError("GitHub omitted Project item content type")
+                content_record = {"type": content_type}
+                if content_type in ("Issue", "PullRequest"):
+                    repository = content.get("repository")
+                    content_fields = {
+                        "id": content.get("id"),
+                        "number": content.get("number"),
+                        "title": content.get("title"),
+                        "state": content.get("state"),
+                        "updated_at": content.get("updatedAt"),
+                        "url": content.get("url"),
+                        "repository": (
+                            repository.get("nameWithOwner")
+                            if isinstance(repository, dict)
+                            else None
+                        ),
+                    }
+                    if (
+                        type(content_fields["number"]) is not int
+                        or content_fields["number"] < 1
+                        or not all(
+                            isinstance(value, str) and value
+                            for key, value in content_fields.items()
+                            if key != "number"
+                        )
+                    ):
+                        raise LifecycleError(
+                            "GitHub returned incomplete linked issue or pull request data"
+                        )
+                    content_record.update(content_fields)
+
+            items.append(
+                {
+                    "id": item_id,
+                    "archived": archived,
+                    "fields": fields,
+                    "content": content_record,
+                }
+            )
+
+        if not page_info["hasNextPage"]:
+            break
+        next_cursor = page_info.get("endCursor")
+        if (
+            not isinstance(next_cursor, str)
+            or not next_cursor
+            or next_cursor in seen_cursors
+        ):
+            raise LifecycleError("GitHub returned invalid Project pagination cursor")
+        seen_cursors.add(next_cursor)
+        cursor = next_cursor
+
+    if project_record is None:
+        raise LifecycleError("GitHub returned no Project metadata")
+
+    items.sort(
+        key=lambda item: (
+            str(item["content"].get("repository", ""))
+            if isinstance(item["content"], dict)
+            else "",
+            int(item["content"].get("number", 0))
+            if isinstance(item["content"], dict)
+            and type(item["content"].get("number")) is int
+            else 0,
+            str(item["id"]),
+        )
+    )
+    issue_items: dict[str, list[dict[str, object]]] = {}
+    discrepancies: list[dict[str, object]] = []
+    for item in items:
+        if item["archived"]:
+            continue
+        content = item["content"]
+        if content is None:
+            discrepancies.append(
+                {"code": "unlinked_item_review", "item_id": item["id"]}
+            )
+            continue
+        if content.get("type") != "Issue":
+            continue
+        issue_key = f"{content['repository']}#{content['number']}"
+        issue_items.setdefault(issue_key, []).append(item)
+        status = item["fields"].get("Status")
+        if status is None:
+            discrepancies.append(
+                {
+                    "code": "issue_missing_status_review",
+                    "issue": issue_key,
+                    "item_id": item["id"],
+                }
+            )
+        elif content["state"] == "CLOSED" and status != "Done":
+            discrepancies.append(
+                {
+                    "code": "closed_issue_status_review",
+                    "issue": issue_key,
+                    "item_id": item["id"],
+                    "status": status,
+                }
+            )
+        elif content["state"] == "OPEN" and status == "Done":
+            discrepancies.append(
+                {
+                    "code": "open_issue_marked_done_review",
+                    "issue": issue_key,
+                    "item_id": item["id"],
+                }
+            )
+    for issue_key, matching_items in issue_items.items():
+        if len(matching_items) > 1:
+            discrepancies.append(
+                {
+                    "code": "duplicate_issue_card_review",
+                    "issue": issue_key,
+                    "item_ids": sorted(str(item["id"]) for item in matching_items),
+                }
+            )
+    discrepancies.sort(
+        key=lambda finding: (
+            str(finding["code"]),
+            str(finding.get("issue", "")),
+            str(finding.get("item_id", "")),
+        )
+    )
+
+    return {
+        "schema": 1,
+        "collected_at": datetime.now(timezone.utc).isoformat(),
+        "complete": True,
+        "project": {
+            "owner": owner,
+            "number": number,
+            **project_record,
+        },
+        "coverage": {
+            "project_items": "complete",
+            "linked_issue_metadata": "complete",
+            "missing_issue_cards": "not_assessed_without_issue_eligibility_scope",
+            "issue_history_and_dependencies": "not_collected",
+        },
+        "summary": {
+            "items": len(items),
+            "active_items": sum(not bool(item["archived"]) for item in items),
+            "linked_issues": sum(
+                isinstance(item["content"], dict)
+                and item["content"].get("type") == "Issue"
+                for item in items
+            ),
+            "discrepancy_candidates": len(discrepancies),
+        },
+        "items": items,
+        "discrepancies": discrepancies,
+    }
 
 
 def origin_repository(root: Path) -> tuple[str, str, str]:
