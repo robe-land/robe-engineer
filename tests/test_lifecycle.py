@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from eng_lifecycle.cli import main, storage
+from eng_lifecycle.cli import main, readiness_reuse_context, storage
 from eng_lifecycle.config import LifecycleError, load_config
 from eng_lifecycle.evidence import sha256_bytes
 from eng_lifecycle.gitops import git_dir
@@ -909,6 +909,45 @@ class LifecycleTest(unittest.TestCase):
         (self.repo / ".github" / "lifecycle.json").unlink()
         result = main(["status", "--repo", str(self.repo), "--feature", "x", "--criteria", "check"])
         self.assertEqual(result, 2)
+
+    def test_readiness_reuse_rejects_secret_environment_inputs(self) -> None:
+        config_path = self.repo / ".github" / "lifecycle.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["readiness_gate"]["reuse_context"] = {
+            "deterministic": True,
+            "inputs": [],
+            "environment": ["GITHUB_TOKEN"],
+            "python": "python3",
+            "distributions": [],
+        }
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+
+        with self.assertRaisesRegex(LifecycleError, "secret-bearing"):
+            load_config(self.repo)
+
+    def test_readiness_reuse_is_disabled_for_special_authorization(self) -> None:
+        config_path = self.repo / ".github" / "lifecycle.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["readiness_gate"] = {
+            "commands": [
+                {"argv": ["python3", "-c", "pass"], "authorization": "database"}
+            ],
+            "reuse_context": {
+                "deterministic": True,
+                "inputs": [],
+                "environment": [],
+                "python": "python3",
+                "distributions": [],
+            },
+        }
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+
+        context = readiness_reuse_context(self.repo, load_config(self.repo))
+
+        self.assertEqual(
+            context,
+            {"reusable": False, "reason": "special-authorization"},
+        )
 
     def test_branch_protection_config_binds_base_checks_and_exception(self) -> None:
         config_path = self.repo / ".github" / "lifecycle.json"

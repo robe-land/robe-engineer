@@ -310,6 +310,16 @@ appropriate task-specific authorization. This flag and the repository's
 classification are workflow safeguards, not permission enforcement or a
 sandbox; commands can have effects beyond what their labels describe.
 
+Integration may reuse a successful readiness result only when the readiness
+gate explicitly declares a deterministic `reuse_context` in
+`.github/lifecycle.json`. The declaration lists repository-relative runtime
+inputs, non-secret environment variable names, the Python executable, and
+distribution names whose installed files are fingerprinted. Environment
+values and runtime details are hashed, not written to lifecycle evidence.
+Missing or legacy context, probe failures, changed inputs, or any special
+authorization cause the full readiness gate to run again. Integration-gate
+checks and required pull-request CI are always evaluated independently.
+
 Readiness review requires a clean committed candidate and matching feature
 name. A failed or interrupted review cannot be approved. Perform the
 architectural review separately after readiness and record its outcome for the

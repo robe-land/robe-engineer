@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import itertools
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -253,6 +254,32 @@ class IntegrationTest(unittest.TestCase):
         self.assertEqual(main(["review", *self.args]), 0)
         self.candidate = git(self.repo, "rev-parse", "HEAD")
 
+    def configure_reusable_readiness(
+        self,
+        marker: Path,
+        inputs: list[str] | None = None,
+        distributions: list[str] | None = None,
+    ) -> None:
+        command = [
+            "python3",
+            "-c",
+            "from pathlib import Path; import sys; p=Path(sys.argv[1]); "
+            "p.write_text(p.read_text()+'x' if p.exists() else 'x')",
+            str(marker),
+        ]
+        self.update_policy(
+            readiness_gate={
+                "commands": [command],
+                "reuse_context": {
+                    "deterministic": True,
+                    "inputs": inputs or [],
+                    "environment": ["PATH", "PYTHONHASHSEED"],
+                    "python": "python3",
+                    "distributions": distributions or [],
+                },
+            }
+        )
+
     def call(self, command: str = "integrate") -> tuple[int, str]:
         output = io.StringIO()
         with redirect_stdout(output), redirect_stderr(output):
@@ -289,6 +316,112 @@ class IntegrationTest(unittest.TestCase):
         self.assertEqual(self.working_branch(output), working_branch)
         self.assertEqual(self.fake.created, 1)
         self.assertEqual(self.fake.merged, 1)
+
+    def test_exact_readiness_context_reuses_success_and_records_reason(self) -> None:
+        marker = self.base / "readiness-runs.txt"
+        self.configure_reusable_readiness(marker)
+        self.assertEqual(marker.read_text(encoding="utf-8"), "x")
+        self.approve()
+
+        result, output = self.call()
+
+        self.assertEqual(result, 0, output)
+        self.assertEqual(marker.read_text(encoding="utf-8"), "x")
+        directory = next((git_dir(self.repo) / "engineering-lifecycle").iterdir())
+        evidence = json.loads(
+            (directory / "integration-evidence.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            evidence["readiness_reuse"],
+            {"reused": True, "reason": "exact-context-match"},
+        )
+
+    def test_legacy_evidence_without_reuse_context_reruns_gate(self) -> None:
+        marker = self.base / "readiness-runs.txt"
+        command = [
+            "python3",
+            "-c",
+            "from pathlib import Path; import sys; p=Path(sys.argv[1]); "
+            "p.write_text(p.read_text()+'x' if p.exists() else 'x')",
+            str(marker),
+        ]
+        self.update_policy(readiness_gate={"commands": [command]})
+        self.approve()
+
+        result, output = self.call()
+
+        self.assertEqual(result, 0, output)
+        self.assertEqual(marker.read_text(encoding="utf-8"), "xx")
+        directory = next((git_dir(self.repo) / "engineering-lifecycle").iterdir())
+        evidence = json.loads(
+            (directory / "integration-evidence.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            evidence["readiness_reuse"],
+            {"reused": False, "reason": "not-configured"},
+        )
+
+    def test_changed_readiness_environment_reruns_gate(self) -> None:
+        marker = self.base / "readiness-runs.txt"
+        self.configure_reusable_readiness(marker)
+        self.approve()
+
+        with patch.dict(os.environ, {"PYTHONHASHSEED": "123"}):
+            result, output = self.call()
+
+        self.assertEqual(result, 0, output)
+        self.assertEqual(marker.read_text(encoding="utf-8"), "xx")
+        directory = next((git_dir(self.repo) / "engineering-lifecycle").iterdir())
+        evidence = json.loads(
+            (directory / "integration-evidence.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            evidence["readiness_reuse"],
+            {"reused": False, "reason": "context-changed"},
+        )
+
+    def test_changed_ignored_readiness_input_reruns_gate(self) -> None:
+        (self.repo / ".gitignore").write_text("runtime.json\n", encoding="utf-8")
+        git(self.repo, "add", ".gitignore")
+        git(self.repo, "commit", "-m", "Ignore readiness runtime input")
+        (self.repo / "runtime.json").write_text("before\n", encoding="utf-8")
+        marker = self.base / "readiness-runs.txt"
+        self.configure_reusable_readiness(marker, ["runtime.json"])
+        self.approve()
+
+        (self.repo / "runtime.json").write_text("after\n", encoding="utf-8")
+        result, output = self.call()
+
+        self.assertEqual(result, 0, output)
+        self.assertEqual(marker.read_text(encoding="utf-8"), "xx")
+        directory = next((git_dir(self.repo) / "engineering-lifecycle").iterdir())
+        evidence = json.loads(
+            (directory / "integration-evidence.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            evidence["readiness_reuse"],
+            {"reused": False, "reason": "context-changed"},
+        )
+
+    def test_unavailable_dependency_probe_reruns_gate(self) -> None:
+        marker = self.base / "readiness-runs.txt"
+        self.configure_reusable_readiness(
+            marker, distributions=["robe-test-missing-dependency"]
+        )
+        self.approve()
+
+        result, output = self.call()
+
+        self.assertEqual(result, 0, output)
+        self.assertEqual(marker.read_text(encoding="utf-8"), "xx")
+        directory = next((git_dir(self.repo) / "engineering-lifecycle").iterdir())
+        evidence = json.loads(
+            (directory / "integration-evidence.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            evidence["readiness_reuse"],
+            {"reused": False, "reason": "python-probe-failed"},
+        )
 
     def test_integration_blocks_when_base_branch_is_unprotected(self) -> None:
         self.fake.branch_protection = None

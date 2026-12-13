@@ -11,7 +11,32 @@
   "readiness_gate": {
     "commands": [
       "./scripts/verify"
-    ]
+    ],
+    "reuse_context": {
+      "deterministic": true,
+      "inputs": [],
+      "environment": [
+        "PATH",
+        "PYTHONPATH",
+        "PYTHONHOME",
+        "PYTHONHASHSEED",
+        "PYTHONOPTIMIZE",
+        "PYTHONWARNINGS",
+        "PYTHONUTF8",
+        "PYTHONIOENCODING",
+        "PYTHONNOUSERSITE",
+        "PYTHONSAFEPATH",
+        "PYTHONUSERBASE",
+        "PYTHONPLATLIBDIR",
+        "VIRTUAL_ENV",
+        "CONDA_PREFIX",
+        "LANG",
+        "LC_ALL",
+        "TZ"
+      ],
+      "python": "python3",
+      "distributions": []
+    }
   },
   "focused_verification_gate": {
     "commands": [

@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import shutil
+import subprocess
 import sys
 import time
 import uuid
@@ -132,31 +135,31 @@ def focused_git_state(root: Path) -> dict[str, object]:
 
 
 def focused_content_fingerprint(
-    root: Path, explicitly_included_paths: list[str]
+    root: Path,
+    explicitly_included_paths: list[str],
+    *,
+    include_worktree: bool = True,
 ) -> dict[str, object]:
-    try:
-        tracked = run_git(root, ["ls-files", "--cached", "-z"]).stdout.split("\0")
-        untracked = run_git(
-            root, ["ls-files", "--others", "--exclude-standard", "-z"]
-        ).stdout.split("\0")
-    except (GitError, UnicodeError) as error:
-        raise LifecycleError(
-            f"Unable to enumerate focused verification inputs: {error}"
-        ) from error
-
     explicit_paths = set(explicitly_included_paths)
-    paths = {
-        path
-        for path in (*tracked, *untracked, *explicit_paths)
-        if path
-        and (
-            path in explicit_paths
-            or not (
-                set(Path(path).parts)
-                & _FOCUSED_FINGERPRINT_EXCLUDED_DIRECTORIES
+    paths = explicit_paths.copy()
+    if include_worktree:
+        try:
+            tracked = run_git(root, ["ls-files", "--cached", "-z"]).stdout.split("\0")
+            untracked = run_git(
+                root, ["ls-files", "--others", "--exclude-standard", "-z"]
+            ).stdout.split("\0")
+        except (GitError, UnicodeError) as error:
+            raise LifecycleError(
+                f"Unable to enumerate focused verification inputs: {error}"
+            ) from error
+        paths.update(
+            path
+            for path in (*tracked, *untracked)
+            if path
+            and not (
+                set(Path(path).parts) & _FOCUSED_FINGERPRINT_EXCLUDED_DIRECTORIES
             )
         )
-    }
     manifest = []
     for relative_path in sorted(paths):
         path = root.joinpath(*relative_path.split("/"))
@@ -199,6 +202,97 @@ def focused_content_fingerprint(
         "digest": digest,
         "file_count": len(manifest),
     }
+
+
+def readiness_reuse_context(
+    root: Path, config: LifecycleConfig
+) -> dict[str, object]:
+    context = config.readiness_reuse_context
+    if context is None:
+        return {"reusable": False, "reason": "not-configured"}
+    if context["deterministic"] is not True:
+        return {"reusable": False, "reason": "not-declared-deterministic"}
+    if any(check.authorization for check in config.gate_commands("readiness_gate")):
+        return {"reusable": False, "reason": "special-authorization"}
+
+    try:
+        inputs = focused_content_fingerprint(
+            root, context["inputs"], include_worktree=False
+        )
+        environment = {
+            name: (
+                None
+                if name not in os.environ
+                else sha256_bytes(os.environ[name].encode("utf-8"))
+            )
+            for name in context["environment"]
+        }
+        executable = shutil.which(context["python"])
+        if executable is None:
+            return {"reusable": False, "reason": "python-unavailable"}
+        probe = """
+import hashlib
+import importlib.metadata
+import json
+import sys
+
+def distribution_state(name):
+    distribution = importlib.metadata.distribution(name)
+    files = distribution.files
+    if files is None:
+        raise RuntimeError("distribution files are unavailable")
+    manifest = []
+    for item in sorted(files, key=str):
+        path = distribution.locate_file(item)
+        if not path.is_file():
+            raise RuntimeError("distribution file is unavailable")
+        manifest.append([str(item), hashlib.sha256(path.read_bytes()).hexdigest()])
+    encoded = json.dumps(manifest, separators=(",", ":"), ensure_ascii=False)
+    return {
+        "version": distribution.version,
+        "files_sha256": hashlib.sha256(encoded.encode("utf-8")).hexdigest(),
+    }
+
+print(json.dumps({
+    "executable": sys.executable,
+    "version": sys.version,
+    "platform": sys.platform,
+    "prefix": sys.prefix,
+    "base_prefix": sys.base_prefix,
+    "sys_path": sys.path,
+    "distributions": {
+        name: distribution_state(name) for name in sys.argv[1:]
+    },
+}, sort_keys=True, separators=(",", ":"), ensure_ascii=False))
+"""
+        completed = subprocess.run(
+            [executable, "-c", probe, *context["distributions"]],
+            cwd=root,
+            check=False,
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=30,
+        )
+        if completed.returncode != 0:
+            return {"reusable": False, "reason": "python-probe-failed"}
+        runtime = json.loads(completed.stdout)
+        if not isinstance(runtime, dict):
+            return {"reusable": False, "reason": "python-probe-invalid"}
+        return {
+            "reusable": True,
+            "sha256": sha256_json(
+                {
+                    "inputs": inputs,
+                    "environment": environment,
+                    "runtime": runtime,
+                }
+            ),
+        }
+    except LifecycleError:
+        return {"reusable": False, "reason": "input-unavailable"}
+    except (OSError, subprocess.SubprocessError, UnicodeError, json.JSONDecodeError):
+        return {"reusable": False, "reason": "context-probe-failed"}
 
 
 def validate_checkpoint_record(
@@ -796,6 +890,7 @@ def cmd_review(args: argparse.Namespace) -> int:
     tree = candidate_tree(root)
     criteria, criteria_hash = read_criteria(args)
     policy_hash = sha256_bytes(config.policy_bytes())
+    reuse_context_before = readiness_reuse_context(root, config)
 
     directory = storage(root, branch)
     write_json(directory / "review.json", {"schema": 1, "ready": False})
@@ -817,6 +912,7 @@ def cmd_review(args: argparse.Namespace) -> int:
     failed = [result for result in results if result["exit_code"] != 0]
     ensure_no_git_operation(root)
     ensure_clean(root)
+    reuse_context_after = readiness_reuse_context(root, config)
     if (
         current_branch(root) != branch
         or head_commit(root) != candidate
@@ -825,6 +921,15 @@ def cmd_review(args: argparse.Namespace) -> int:
         or read_criteria(args)[1] != criteria_hash
     ):
         raise LifecycleError("Candidate, criteria, or policy changed during readiness checks")
+    if reuse_context_before.get("reusable") is not True:
+        recorded_reuse_context = reuse_context_before
+    elif reuse_context_before == reuse_context_after:
+        recorded_reuse_context = reuse_context_after
+    else:
+        recorded_reuse_context = {
+            "reusable": False,
+            "reason": "context-changed-during-readiness",
+        }
 
     evidence = {
         "schema": 1,
@@ -837,6 +942,7 @@ def cmd_review(args: argparse.Namespace) -> int:
         "acceptance_criteria": criteria,
         "quality_policy_sha256": policy_hash,
         "commands": results,
+        "readiness_reuse_context": recorded_reuse_context,
         "passed": not failed,
         "failed_count": len(failed),
     }
