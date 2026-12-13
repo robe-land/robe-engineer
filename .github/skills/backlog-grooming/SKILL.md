@@ -29,10 +29,21 @@ parallel backlog or tracking document.
 
 ## Review procedure
 
-1. **Reconcile the records.** Compare active Project cards with their source
-   issues. Identify missing or duplicate cards, closed or reopened issues with
-   inconsistent board state, broken links, and mismatched titles or workstreams.
-   Use issue identifiers and evidence rather than title similarity alone.
+1. **Collect and reconcile the records.** From the repository root, run:
+
+   ```sh
+   eng-lifecycle project-reconcile --owner robe-land --number 1
+   ```
+
+   Use the command's complete, timestamped JSON snapshot as the source for
+   Project items, linked issue metadata, single-select fields, and mechanical
+   discrepancy candidates. If the command fails or `complete` is not `true`,
+   report the collection failure and do not describe the snapshot as complete.
+   Treat every discrepancy as a candidate for review, not as a correction or
+   owner decision. The command does not determine whether an issue missing
+   from the Project should have a card; it reports that missing-card coverage
+   was not assessed because no issue-eligibility scope was supplied. Inspect
+   issue details only when needed for the remaining review.
 2. **Assess staleness.** Check the issue's last activity, explicit due dates or
    milestones, stated review cadence, current dependencies, and any superseding
    decisions. Age alone does not make a commitment stale. Where no agreed
@@ -78,10 +89,11 @@ authoritative status.
 
 ## Report
 
-Include the review date, trigger or cadence, Project scope, and an as-of
-snapshot. Present material findings with issue links and evidence, covering
+Include the review date, trigger or cadence, Project scope, and the snapshot's
+as-of time. Present material findings with issue links and evidence, covering
 reconciliation, staleness, dependencies and readiness, priority and
-cross-workstream balance, and reuse. Separate any authorized administrative
+cross-workstream balance, and reuse. Distinguish tool-detected candidates
+from findings that require judgment. Separate any authorized administrative
 corrections from owner decisions requiring agreement, then list recommended
 next work and unresolved evidence gaps. State explicitly when no changes were
 made.

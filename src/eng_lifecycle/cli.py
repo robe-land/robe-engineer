@@ -1144,6 +1144,15 @@ def cmd_integrate(args: argparse.Namespace) -> int:
     return integrate(args)
 
 
+def cmd_project_reconcile(args: argparse.Namespace) -> int:
+    from .integration import project_reconciliation
+
+    root = repository_root(Path(args.repo))
+    result = project_reconciliation(root, args.owner, args.number)
+    print(json_text(result))
+    return 0
+
+
 def cmd_verify_protection(args: argparse.Namespace) -> int:
     from .integration import origin_repository, verify_branch_protection
 
@@ -1218,6 +1227,15 @@ def build_parser() -> argparse.ArgumentParser:
     verify_protection = sub.add_parser("verify-protection")
     verify_protection.add_argument("--repo", default=".")
     verify_protection.set_defaults(handler=cmd_verify_protection)
+
+    project_reconcile = sub.add_parser(
+        "project-reconcile",
+        help="Collect and mechanically reconcile a GitHub organization Project",
+    )
+    project_reconcile.add_argument("--repo", default=".")
+    project_reconcile.add_argument("--owner", required=True)
+    project_reconcile.add_argument("--number", type=int, required=True)
+    project_reconcile.set_defaults(handler=cmd_project_reconcile)
 
     architecture_review = sub.add_parser("architecture-review")
     architecture_review.add_argument("--repo", default=".")
