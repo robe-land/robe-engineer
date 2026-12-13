@@ -12,7 +12,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from eng_lifecycle.cli import main, readiness_reuse_context, storage
+from eng_lifecycle.cli import (
+    main,
+    readiness_reuse_context,
+    runtime_content_fingerprint,
+    storage,
+)
 from eng_lifecycle.config import LifecycleError, load_config
 from eng_lifecycle.evidence import sha256_bytes
 from eng_lifecycle.gitops import git_dir
@@ -910,6 +915,66 @@ class LifecycleTest(unittest.TestCase):
         result = main(["status", "--repo", str(self.repo), "--feature", "x", "--criteria", "check"])
         self.assertEqual(result, 2)
 
+    def test_runtime_content_fingerprint_detects_file_changes(self) -> None:
+        runtime = self.base / "runtime"
+        runtime.mkdir()
+        executable = runtime / "python"
+        executable.write_bytes(b"runtime version one")
+
+        before = runtime_content_fingerprint([executable])
+        executable.write_bytes(b"runtime version two")
+        after = runtime_content_fingerprint([executable])
+
+        self.assertNotEqual(before["digest"], after["digest"])
+
+    def test_runtime_content_fingerprint_tracks_dangling_symlink_resolution(self) -> None:
+        runtime = self.base / "runtime"
+        runtime.mkdir()
+        link = runtime / "helper"
+        link.symlink_to("helper-target")
+
+        before = runtime_content_fingerprint([runtime])
+        (runtime / "helper-target").write_text("available", encoding="utf-8")
+        after = runtime_content_fingerprint([runtime])
+
+        self.assertNotEqual(before["digest"], after["digest"])
+
+    def test_focused_gate_bootstraps_source_path_without_pythonpath(self) -> None:
+        self.assertEqual(self.start(), 0)
+        package = self.repo / "src" / "eng_lifecycle"
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text(
+            '"""Test package."""\n', encoding="utf-8"
+        )
+        tests = self.repo / "tests"
+        tests.mkdir()
+        (tests / "test_source_path.py").write_text(
+            "import eng_lifecycle\n"
+            "import unittest\n"
+            "class SourcePathTest(unittest.TestCase):\n"
+            "    def test_import(self):\n"
+            "        self.assertTrue(eng_lifecycle.__file__)\n",
+            encoding="utf-8",
+        )
+        self.set_focused_commands(
+            [
+                "python3",
+                "-c",
+                "import runpy, sys; sys.dont_write_bytecode = True; "
+                "sys.path.insert(0, 'src'); "
+                "sys.argv = ['unittest', 'discover', '-s', 'tests', "
+                "'-p', 'test_source_path.py']; "
+                "runpy.run_module('unittest.__main__', run_name='__main__')",
+            ]
+        )
+
+        with patch.dict(os.environ):
+            os.environ.pop("PYTHONPATH", None)
+            status, report = self.focused_verify()
+
+        self.assertEqual(status, 0, report)
+        self.assertEqual(report["outcome"], "passed")
+
     def test_readiness_reuse_rejects_secret_environment_inputs(self) -> None:
         config_path = self.repo / ".github" / "lifecycle.json"
         config = json.loads(config_path.read_text(encoding="utf-8"))
@@ -924,6 +989,31 @@ class LifecycleTest(unittest.TestCase):
 
         with self.assertRaisesRegex(LifecycleError, "secret-bearing"):
             load_config(self.repo)
+
+    def test_readiness_reuse_is_disabled_when_git_is_unavailable(self) -> None:
+        config_path = self.repo / ".github" / "lifecycle.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["readiness_gate"]["reuse_context"] = {
+            "deterministic": True,
+            "inputs": [],
+            "environment": [],
+            "python": "python3",
+            "distributions": [],
+        }
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        original_which = shutil.which
+
+        with patch(
+            "eng_lifecycle.cli.shutil.which",
+            side_effect=lambda name: None
+            if name == "git"
+            else original_which(name),
+        ):
+            context = readiness_reuse_context(self.repo, load_config(self.repo))
+
+        self.assertEqual(
+            context, {"reusable": False, "reason": "git-probe-failed"}
+        )
 
     def test_readiness_reuse_is_disabled_for_special_authorization(self) -> None:
         config_path = self.repo / ".github" / "lifecycle.json"

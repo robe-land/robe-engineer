@@ -314,8 +314,12 @@ Integration may reuse a successful readiness result only when the readiness
 gate explicitly declares a deterministic `reuse_context` in
 `.github/lifecycle.json`. The declaration lists repository-relative runtime
 inputs, non-secret environment variable names, the Python executable, and
-distribution names whose installed files are fingerprinted. Environment
-values and runtime details are hashed, not written to lifecycle evidence.
+distribution names whose installed files are fingerprinted. Reuse context
+also fingerprints the selected Python executable, loaded Python runtime
+library, and standard-library files, plus the Git executable, helper directory,
+and effective Git configuration.
+Missing or incomplete runtime fingerprints disable reuse. Environment values
+and runtime details are hashed, not written to lifecycle evidence.
 `deterministic: true` is an explicit configuration assertion: use it only for
 local checks without external, time-varying, secret-dependent, or otherwise
 undeclared inputs; otherwise leave reuse disabled.

@@ -30,6 +30,15 @@
         "PYTHONPLATLIBDIR",
         "VIRTUAL_ENV",
         "CONDA_PREFIX",
+        "HOME",
+        "XDG_CONFIG_HOME",
+        "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_SYSTEM",
+        "GIT_CONFIG_NOSYSTEM",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+        "GIT_EXEC_PATH",
+        "GIT_OPTIONAL_LOCKS",
         "LANG",
         "LC_ALL",
         "TZ"
@@ -42,13 +51,8 @@
     "commands": [
       [
         "python3",
-        "-m",
-        "unittest",
-        "discover",
-        "-s",
-        "tests",
-        "-p",
-        "test_lifecycle.py"
+        "-c",
+        "import runpy, sys; sys.dont_write_bytecode = True; sys.path.insert(0, 'src'); sys.argv = ['unittest', 'discover', '-s', 'tests', '-p', 'test_lifecycle.py']; runpy.run_module('unittest.__main__', run_name='__main__')"
       ]
     ],
     "fingerprint_ignored_inputs": []

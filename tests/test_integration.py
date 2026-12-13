@@ -4,6 +4,8 @@ import io
 import itertools
 import json
 import os
+import shlex
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -334,6 +336,40 @@ class IntegrationTest(unittest.TestCase):
         self.assertEqual(
             evidence["readiness_reuse"],
             {"reused": True, "reason": "exact-context-match"},
+        )
+
+    def test_changed_git_toolchain_reruns_readiness_gate(self) -> None:
+        marker = self.base / "readiness-runs.txt"
+        self.configure_reusable_readiness(marker)
+        self.approve()
+
+        real_git = shutil.which("git")
+        self.assertIsNotNone(real_git)
+        wrapper = self.base / "git-wrapper"
+        wrapper.write_text(
+            f"#!/bin/sh\nexec {shlex.quote(real_git)} \"$@\"\n"
+            "# identical behavior, different toolchain identity\n",
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        original_which = shutil.which
+        with patch(
+            "eng_lifecycle.cli.shutil.which",
+            side_effect=lambda name: str(wrapper)
+            if name == "git"
+            else original_which(name),
+        ):
+            result, output = self.call()
+
+        self.assertEqual(result, 0, output)
+        self.assertEqual(marker.read_text(encoding="utf-8"), "xx")
+        directory = next((git_dir(self.repo) / "engineering-lifecycle").iterdir())
+        evidence = json.loads(
+            (directory / "integration-evidence.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            evidence["readiness_reuse"],
+            {"reused": False, "reason": "context-changed"},
         )
 
     def test_legacy_evidence_without_reuse_context_reruns_gate(self) -> None:

@@ -204,6 +204,173 @@ def focused_content_fingerprint(
     }
 
 
+def runtime_content_fingerprint(paths: list[str | Path]) -> dict[str, object]:
+    manifest = []
+    roots: dict[Path, tuple[Path, str | None]] = {}
+    for raw_path in paths:
+        path = Path(raw_path)
+        link_target = str(path.readlink()) if path.is_symlink() else None
+        resolved = path.resolve(strict=True)
+        if not resolved.is_file() and not resolved.is_dir():
+            raise LifecycleError(f"Runtime fingerprint input is not a file or directory: {path}")
+        roots[resolved] = (path, link_target)
+
+    for root_path, (source_path, link_target) in sorted(
+        roots.items(), key=lambda item: str(item[0])
+    ):
+        if root_path.is_file():
+            manifest.append(
+                {
+                    "path": str(source_path),
+                    "resolved_path": str(root_path),
+                    "kind": "symlink" if link_target is not None else "file",
+                    "link_target": link_target,
+                    "sha256": sha256_bytes(root_path.read_bytes()),
+                }
+            )
+            continue
+
+        manifest.append(
+            {
+                "path": str(source_path),
+                "resolved_path": str(root_path),
+                "kind": "directory",
+                "link_target": link_target,
+            }
+        )
+
+        def raise_walk_error(error: OSError) -> None:
+            raise error
+
+        for current, directories, files in os.walk(
+            root_path, followlinks=False, onerror=raise_walk_error
+        ):
+            current_path = Path(current)
+            directories.sort()
+            for directory in directories:
+                child = current_path / directory
+                if child.is_symlink():
+                    try:
+                        resolved_child = child.resolve(strict=True)
+                    except FileNotFoundError:
+                        manifest.append(
+                            {
+                                "path": child.relative_to(root_path).as_posix(),
+                                "root": str(root_path),
+                                "kind": "symlink",
+                                "link_target": str(child.readlink()),
+                                "target_exists": False,
+                            }
+                        )
+                    else:
+                        if resolved_child.is_dir():
+                            raise LifecycleError(
+                                f"Runtime fingerprint contains a symlink directory: {child}"
+                            )
+            for name in sorted(files):
+                path = current_path / name
+                if path.suffix == ".pyc":
+                    source_name = path.name.split(".", 1)[0] + ".py"
+                    source_path = (
+                        path.parent.parent / source_name
+                        if path.parent.name == "__pycache__"
+                        else path.with_suffix(".py")
+                    )
+                    if source_path.is_file():
+                        continue
+                file_link_target = str(path.readlink()) if path.is_symlink() else None
+                try:
+                    resolved = path.resolve(strict=True)
+                except FileNotFoundError:
+                    if file_link_target is None:
+                        raise
+                    manifest.append(
+                        {
+                            "path": path.relative_to(root_path).as_posix(),
+                            "root": str(root_path),
+                            "kind": "symlink",
+                            "link_target": file_link_target,
+                            "target_exists": False,
+                        }
+                    )
+                    continue
+                if not resolved.is_file():
+                    raise LifecycleError(
+                        f"Runtime fingerprint input is not a file: {path}"
+                    )
+                entry = {
+                    "path": path.relative_to(root_path).as_posix(),
+                    "root": str(root_path),
+                    "kind": "symlink" if file_link_target is not None else "file",
+                    "sha256": sha256_bytes(resolved.read_bytes()),
+                }
+                if file_link_target is not None:
+                    entry["link_target"] = file_link_target
+                    entry["target_exists"] = True
+                manifest.append(entry)
+
+    return {
+        "algorithm": "sha256",
+        "digest": sha256_json(manifest),
+        "file_count": sum(entry.get("kind") != "directory" for entry in manifest),
+    }
+
+
+def git_toolchain_context(root: Path) -> dict[str, object] | None:
+    executable = shutil.which("git")
+    if executable is None or not Path(executable).is_absolute():
+        return None
+    try:
+        executable_fingerprint = runtime_content_fingerprint([executable])
+        version = subprocess.run(
+            [executable, "--version"],
+            cwd=root,
+            check=False,
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            timeout=30,
+        )
+        exec_path = subprocess.run(
+            [executable, "--exec-path"],
+            cwd=root,
+            check=False,
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            timeout=30,
+        )
+        config = subprocess.run(
+            [executable, "config", "--show-origin", "--null", "--list"],
+            cwd=root,
+            check=False,
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            timeout=30,
+        )
+        if any(
+            result.returncode != 0 or result.stderr
+            for result in (version, exec_path, config)
+        ):
+            return None
+        helper_directory = exec_path.stdout.decode("utf-8").strip()
+        if not helper_directory or not Path(helper_directory).is_absolute():
+            return None
+        helpers_fingerprint = runtime_content_fingerprint([helper_directory])
+        return {
+            "executable": executable_fingerprint["digest"],
+            "version": sha256_bytes(version.stdout),
+            "helpers": helpers_fingerprint["digest"],
+            "configuration": sha256_bytes(config.stdout),
+        }
+    except (
+        LifecycleError,
+        OSError,
+        RuntimeError,
+        subprocess.SubprocessError,
+        UnicodeError,
+    ):
+        return None
+
+
 def readiness_reuse_context(
     root: Path, config: LifecycleConfig
 ) -> dict[str, object]:
@@ -214,6 +381,18 @@ def readiness_reuse_context(
         return {"reusable": False, "reason": "not-declared-deterministic"}
     if any(check.authorization for check in config.gate_commands("readiness_gate")):
         return {"reusable": False, "reason": "special-authorization"}
+    if any(
+        os.environ.get(name)
+        for name in (
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_COMMON_DIR",
+        )
+    ):
+        return {"reusable": False, "reason": "git-context-override"}
 
     try:
         inputs = focused_content_fingerprint(
@@ -228,13 +407,18 @@ def readiness_reuse_context(
             for name in context["environment"]
         }
         executable = shutil.which(context["python"])
-        if executable is None:
+        if executable is None or not Path(executable).is_absolute():
             return {"reusable": False, "reason": "python-unavailable"}
+        git_context = git_toolchain_context(root)
+        if git_context is None:
+            return {"reusable": False, "reason": "git-probe-failed"}
         probe = """
 import hashlib
 import importlib.metadata
 import json
+import pathlib
 import sys
+import sysconfig
 
 def distribution_state(name):
     distribution = importlib.metadata.distribution(name)
@@ -253,6 +437,59 @@ def distribution_state(name):
         "files_sha256": hashlib.sha256(encoded.encode("utf-8")).hexdigest(),
     }
 
+paths = sysconfig.get_paths()
+stdlib_paths = []
+for key in ("stdlib", "platstdlib"):
+    value = paths.get(key)
+    if not value or pathlib.Path(value).name in ("site-packages", "dist-packages"):
+        continue
+    configured_path = pathlib.Path(value)
+    if not configured_path.exists():
+        if key == "stdlib" or any(
+            entry
+            and pathlib.Path(entry).resolve(strict=False)
+            == configured_path.resolve(strict=False)
+            for entry in sys.path
+        ):
+            raise RuntimeError("configured standard library path is unavailable")
+        continue
+    path = str(configured_path.resolve(strict=True))
+    if path not in stdlib_paths:
+        stdlib_paths.append(path)
+if not stdlib_paths:
+    raise RuntimeError("standard library paths are unavailable")
+
+library_name = (
+    sysconfig.get_config_var("LDLIBRARY")
+    or sysconfig.get_config_var("DLLLIBRARY")
+)
+library_dir = sysconfig.get_config_var("LIBDIR")
+library_path = (
+    pathlib.Path(library_dir, library_name)
+    if library_name and library_dir
+    else None
+)
+python_libraries = []
+if sys.platform == "linux":
+    mappings = pathlib.Path("/proc/self/maps")
+    if not mappings.is_file():
+        raise RuntimeError("Python runtime mappings are unavailable")
+    for line in mappings.read_text(encoding="utf-8").splitlines():
+        fields = line.split(maxsplit=5)
+        if len(fields) != 6 or "libpython" not in fields[5]:
+            continue
+        mapped_path = fields[5]
+        if mapped_path.endswith(" (deleted)"):
+            raise RuntimeError("Python runtime library is unavailable")
+        path = pathlib.Path(mapped_path)
+        if not path.is_file():
+            raise RuntimeError("Python runtime library is unavailable")
+        python_libraries.append(str(path.resolve(strict=True)))
+elif library_path is not None:
+    if not library_path.is_file():
+        raise RuntimeError("Python runtime library is unavailable")
+    python_libraries.append(str(library_path.resolve(strict=True)))
+
 print(json.dumps({
     "executable": sys.executable,
     "version": sys.version,
@@ -260,6 +497,8 @@ print(json.dumps({
     "prefix": sys.prefix,
     "base_prefix": sys.base_prefix,
     "sys_path": sys.path,
+    "stdlib_paths": stdlib_paths,
+    "python_libraries": sorted(set(python_libraries)),
     "distributions": {
         name: distribution_state(name) for name in sys.argv[1:]
     },
@@ -277,8 +516,25 @@ print(json.dumps({
         if completed.returncode != 0:
             return {"reusable": False, "reason": "python-probe-failed"}
         runtime = json.loads(completed.stdout)
-        if not isinstance(runtime, dict):
+        if (
+            not isinstance(runtime, dict)
+            or not isinstance(runtime.get("executable"), str)
+            or not isinstance(runtime.get("stdlib_paths"), list)
+            or not all(isinstance(path, str) for path in runtime["stdlib_paths"])
+            or not runtime["stdlib_paths"]
+            or not isinstance(runtime.get("python_libraries"), list)
+            or not all(
+                isinstance(path, str) for path in runtime["python_libraries"]
+            )
+        ):
             return {"reusable": False, "reason": "python-probe-invalid"}
+        python_paths: list[str | Path] = [
+            executable,
+            runtime["executable"],
+            *runtime["stdlib_paths"],
+        ]
+        python_paths.extend(runtime["python_libraries"])
+        runtime["files"] = runtime_content_fingerprint(python_paths)
         return {
             "reusable": True,
             "sha256": sha256_json(
@@ -286,12 +542,19 @@ print(json.dumps({
                     "inputs": inputs,
                     "environment": environment,
                     "runtime": runtime,
+                    "git": git_context,
                 }
             ),
         }
     except LifecycleError:
         return {"reusable": False, "reason": "input-unavailable"}
-    except (OSError, subprocess.SubprocessError, UnicodeError, json.JSONDecodeError):
+    except (
+        OSError,
+        RuntimeError,
+        subprocess.SubprocessError,
+        UnicodeError,
+        json.JSONDecodeError,
+    ):
         return {"reusable": False, "reason": "context-probe-failed"}
 
 
