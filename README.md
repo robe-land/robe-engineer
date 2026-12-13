@@ -316,6 +316,9 @@ gate explicitly declares a deterministic `reuse_context` in
 inputs, non-secret environment variable names, the Python executable, and
 distribution names whose installed files are fingerprinted. Environment
 values and runtime details are hashed, not written to lifecycle evidence.
+`deterministic: true` is an explicit configuration assertion: use it only for
+local checks without external, time-varying, secret-dependent, or otherwise
+undeclared inputs; otherwise leave reuse disabled.
 Missing or legacy context, probe failures, changed inputs, or any special
 authorization cause the full readiness gate to run again. Integration-gate
 checks and required pull-request CI are always evaluated independently.
