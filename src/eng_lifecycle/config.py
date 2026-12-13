@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shlex
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -15,6 +16,39 @@ class LifecycleError(RuntimeError):
 class Check:
     argv: list[str]
     authorization: str | None = None
+
+
+def _validated_repository_paths(paths: Any, setting: str) -> list[str]:
+    if not isinstance(paths, list):
+        raise LifecycleError(f"{setting} must be an array")
+    validated: list[str] = []
+    seen: set[str] = set()
+    for path in paths:
+        if (
+            not isinstance(path, str)
+            or not path
+            or path.strip() != path
+            or "\x00" in path
+            or "\\" in path
+        ):
+            raise LifecycleError(
+                f"{setting} entries must be non-empty repository-relative paths"
+            )
+        posix_path = PurePosixPath(path)
+        if (
+            posix_path.is_absolute()
+            or PureWindowsPath(path).drive
+            or str(posix_path) != path
+            or any(part in ("", ".", "..", ".git") for part in posix_path.parts)
+        ):
+            raise LifecycleError(
+                f"{setting} entries must be normalized paths inside the repository"
+            )
+        if path in seen:
+            raise LifecycleError(f"{setting} entries must be unique")
+        seen.add(path)
+        validated.append(path)
+    return validated
 
 
 class LifecycleConfig:
@@ -40,43 +74,91 @@ class LifecycleConfig:
         if not isinstance(gate, dict):
             return []
         paths = gate.get("fingerprint_ignored_inputs", [])
-        if not isinstance(paths, list):
+        return _validated_repository_paths(
+            paths, "focused_verification_gate.fingerprint_ignored_inputs"
+        )
+
+    @property
+    def readiness_reuse_context(self) -> dict[str, Any] | None:
+        gate = self.raw.get("readiness_gate")
+        context = gate.get("reuse_context") if isinstance(gate, dict) else None
+        if context is None:
+            return None
+        required = {"deterministic", "inputs", "environment", "python", "distributions"}
+        if not isinstance(context, dict) or set(context) != required:
             raise LifecycleError(
-                "focused_verification_gate.fingerprint_ignored_inputs must be an array"
+                "readiness_gate.reuse_context must contain exactly "
+                "deterministic, inputs, environment, python, and distributions"
             )
-        validated: list[str] = []
-        seen: set[str] = set()
-        for path in paths:
-            if (
-                not isinstance(path, str)
-                or not path
-                or path.strip() != path
-                or "\x00" in path
-                or "\\" in path
-            ):
-                raise LifecycleError(
-                    "focused_verification_gate.fingerprint_ignored_inputs entries "
-                    "must be non-empty repository-relative paths"
-                )
-            posix_path = PurePosixPath(path)
-            if (
-                posix_path.is_absolute()
-                or PureWindowsPath(path).drive
-                or str(posix_path) != path
-                or any(part in ("", ".", "..", ".git") for part in posix_path.parts)
-            ):
-                raise LifecycleError(
-                    "focused_verification_gate.fingerprint_ignored_inputs entries "
-                    "must be normalized paths inside the repository"
-                )
-            if path in seen:
-                raise LifecycleError(
-                    "focused_verification_gate.fingerprint_ignored_inputs entries "
-                    "must be unique"
-                )
-            seen.add(path)
-            validated.append(path)
-        return validated
+        if type(context["deterministic"]) is not bool:
+            raise LifecycleError(
+                "readiness_gate.reuse_context.deterministic must be a boolean"
+            )
+        inputs = _validated_repository_paths(
+            context["inputs"], "readiness_gate.reuse_context.inputs"
+        )
+        environment = context["environment"]
+        if not isinstance(environment, list) or not all(
+            isinstance(name, str)
+            and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name)
+            for name in environment
+        ):
+            raise LifecycleError(
+                "readiness_gate.reuse_context.environment must contain "
+                "environment variable names"
+            )
+        if len(set(environment)) != len(environment):
+            raise LifecycleError(
+                "readiness_gate.reuse_context.environment entries must be unique"
+            )
+        sensitive_markers = ("AUTH", "CREDENTIAL", "PASSWORD", "PRIVATE", "SECRET", "TOKEN")
+        if any(
+            marker in name.upper()
+            for name in environment
+            for marker in sensitive_markers
+        ):
+            raise LifecycleError(
+                "readiness_gate.reuse_context.environment may not include "
+                "secret-bearing variable names"
+            )
+        python = context["python"]
+        if (
+            not isinstance(python, str)
+            or not python
+            or python.strip() != python
+            or "\x00" in python
+            or "/" in python
+            or "\\" in python
+        ):
+            raise LifecycleError(
+                "readiness_gate.reuse_context.python must be an executable name"
+            )
+        distributions = context["distributions"]
+        if not isinstance(distributions, list) or not all(
+            isinstance(name, str)
+            and name
+            and name.strip() == name
+            and re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?", name)
+            for name in distributions
+        ):
+            raise LifecycleError(
+                "readiness_gate.reuse_context.distributions must contain "
+                "distribution names"
+            )
+        normalized_distributions = {
+            re.sub(r"[-_.]+", "-", name).lower() for name in distributions
+        }
+        if len(normalized_distributions) != len(distributions):
+            raise LifecycleError(
+                "readiness_gate.reuse_context.distributions entries must be unique"
+            )
+        return {
+            "deterministic": context["deterministic"],
+            "inputs": inputs,
+            "environment": list(environment),
+            "python": python,
+            "distributions": list(distributions),
+        }
 
     @property
     def protected_branches(self) -> dict[str, list[str]]:
@@ -238,6 +320,7 @@ def load_config(root: Path) -> LifecycleConfig:
     config.gate_commands("commit_gate")
     config.gate_commands("readiness_gate")
     config.gate_commands("integration_gate")
+    config.readiness_reuse_context
     if "focused_verification_gate" in raw:
         config.gate_commands("focused_verification_gate")
         config.focused_fingerprint_ignored_inputs

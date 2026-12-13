@@ -17,6 +17,7 @@ from .cli import (
     branch_name,
     json_text,
     read_criteria,
+    readiness_reuse_context,
     storage,
     validate_approval_record,
     validate_architecture_review,
@@ -1067,32 +1068,63 @@ def final_checks(
     binding: tuple[str, str, list[str], str], args: argparse.Namespace,
 ) -> None:
     candidate, _, _, _ = binding
-    checks = config.gate_commands("readiness_gate") + config.gate_commands("integration_gate")
+    readiness_checks = config.gate_commands("readiness_gate")
+    integration_checks = config.gate_commands("integration_gate")
+    checks = readiness_checks + integration_checks
     for check in checks:
         if check.authorization and check.authorization not in args.authorize:
             raise LifecycleError(f"Integration check requires authorization: {check.authorization}")
     directory = storage(root, branch)
-    write_json(directory / "integration-evidence.json", {
-        "schema": 1, "candidate_commit": candidate, "passed": False, "commands": [],
-    })
+    readiness_evidence = read_json(directory / "evidence.json")
+    context_before = readiness_reuse_context(root, config)
+    recorded_context = readiness_evidence.get("readiness_reuse_context")
+    if any(check.authorization for check in readiness_checks):
+        reuse_reason = "special-authorization"
+    elif context_before.get("reusable") is not True:
+        reuse_reason = str(context_before.get("reason", "context-probe-failed"))
+    elif not isinstance(recorded_context, dict) or recorded_context.get("reusable") is not True:
+        reuse_reason = "readiness-context-unavailable"
+    elif recorded_context != context_before:
+        reuse_reason = "context-changed"
+    else:
+        reuse_reason = "exact-context-match"
+    reused = reuse_reason == "exact-context-match"
+    run_checks = integration_checks if reused else checks
+    integration_evidence = {
+        "schema": 1,
+        "candidate_commit": candidate,
+        "passed": False,
+        "commands": [],
+        "readiness_reuse": {"reused": reused, "reason": reuse_reason},
+    }
+    write_json(directory / "integration-evidence.json", integration_evidence)
     results = []
-    for check in checks:
+    for check in run_checks:
         result = run_command(root, check.argv, non_interactive=True)
         result["authorization"] = check.authorization
         result["authorized"] = True
         results.append(result)
         if result["exit_code"] != 0:
-            write_json(directory / "integration-evidence.json", {
-                "schema": 1, "candidate_commit": candidate, "passed": False,
-                "commands": results,
-            })
+            integration_evidence["commands"] = results
+            write_json(directory / "integration-evidence.json", integration_evidence)
             raise LifecycleError(f"Integration check failed: {' '.join(check.argv)}")
         ensure_binding(root, branch, args, binding)
         if current_branch(root) != branch or head_commit(root) != candidate:
             raise LifecycleError("Feature branch changed during integration verification")
-    write_json(directory / "integration-evidence.json", {
-        "schema": 1, "candidate_commit": candidate, "passed": True, "commands": results,
-    })
+    if reused and readiness_reuse_context(root, config) != context_before:
+        integration_evidence["readiness_reuse"] = {
+            "reused": False,
+            "reason": "context-changed-during-integration",
+        }
+        integration_evidence["commands"] = results
+        write_json(directory / "integration-evidence.json", integration_evidence)
+        raise LifecycleError(
+            "Readiness reuse context changed during integration checks; retry "
+            "integration so readiness runs in the current context"
+        )
+    integration_evidence["commands"] = results
+    integration_evidence["passed"] = True
+    write_json(directory / "integration-evidence.json", integration_evidence)
 
 
 def ensure_binding(
