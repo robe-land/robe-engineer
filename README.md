@@ -271,10 +271,11 @@ It never stashes or switches directories to bypass a dirty checkout or
 unrelated branch.
 
 `continue --repo . --feature <branch>` resumes work on the existing current
-feature branch, including with uncommitted changes. It reports the worktree
-changes without staging or modifying them, and returns the latest saved
-implementation checkpoint when one exists. Establish that changes belong to
-the active feature before editing or committing; if ownership is uncertain,
+feature branch, including when it tracks a remote and has uncommitted changes.
+It reports the worktree changes without staging or modifying them, returns the
+latest saved implementation checkpoint, and reports whether its path ownership
+still covers the audited workspace. Establish that changes belong to the
+active feature before editing or committing; if ownership is uncertain,
 preserve the changes and ask only about that ambiguity. Use scoped commits and
 do not include unrelated paths. The CLI refuses a pre-populated index.
 
@@ -285,20 +286,46 @@ eng-lifecycle checkpoint --repo . --feature <branch> \
   --completed "Implemented the input validation" \
   --remaining "Add coverage for malformed input" \
   --blocker "Waiting for the fixture update" \
+  --path-disposition '{"worktree":"/path/to/repository","path":"src/module.py","task":"robe-land/robe-engineer#48","disposition":"include","reason":"Part of this implementation increment"}' \
   --next-action "Add the malformed-input test"
 ```
 
 Repeat `--completed`, `--remaining`, and `--blocker` for additional entries;
-omit `--blocker` when there are no known blockers. Each call creates a
-uniquely identified record under that feature's lifecycle metadata and
-preserves earlier checkpoints. The record includes its timestamp, Git HEAD,
-working-tree state, and changed paths. `continue` presents that recorded Git
-state separately from the current Git state and reports whether they match.
-Checkpoints do not stage or modify source files, capture file contents, or
-confer readiness, acceptance, or approval. Readiness review still requires a
-clean committed candidate, so unresolved unrelated work must be kept out of
-the candidate without stashing or resetting it. `resume` remains exclusively
-for recovering an interrupted post-approval integration.
+omit `--blocker` when there are no known blockers. Supply one `--path-disposition`
+per changed path, with an absolute worktree path, repository-relative path,
+task owner, a disposition of `include`, `preserve`, or `defer`, and a reason.
+Predeclare paths produced by deterministic commit preparation when they do not
+exist yet; they are still subject to the same ownership and disposition checks.
+Committed paths on the feature branch must be `include`. The command refreshes
+the read-only workspace audit over the roots registered by the latest
+`workspace-audit` snapshot, and reuses matching dispositions from the previous
+checkpoint. The first checkpoint requires a complete audit scope registered
+with `workspace-audit`; this avoids silently treating the current repository as
+the whole workspace. Register additional active roots with that command before
+the next checkpoint. It refuses to save a handoff if the audit is incomplete or
+any changed path lacks an explicit disposition.
+
+Each checkpoint creates a uniquely identified record under that feature's
+lifecycle metadata and preserves earlier checkpoints. The record includes its
+timestamp, Git HEAD, working-tree state, workspace audit reference, and
+per-path task ownership and disposition. `continue` presents the recorded Git
+state separately from the current Git state and reports whether the path
+ownership still covers the audited workspace. `commit`, `review`,
+`architecture-review`, `approve`, `status`, and `integrate` refresh the audit
+and reject missing, stale, or invalid handoffs before proceeding. `resume`
+applies the same checks while the original feature branch is active. During
+post-integration recovery from the base or generated working branch, it
+requires a complete audit and valid source checkpoint; recovery verifies
+branch identity and refuses to switch over changed work. The commit command
+also rejects staged paths not assigned `include` for the task.
+
+These operations write structured execution events with outcome and elapsed
+time under `.git/engineering-lifecycle-events/`. Checkpoints and
+audits do not stage or modify source files, capture file contents, or confer
+readiness, acceptance, or approval. Readiness review still requires a clean
+committed candidate, so unresolved unrelated work must be kept out of the
+candidate without stashing or resetting it. `resume` remains exclusively for
+recovering an interrupted post-approval integration.
 
 The repository's `.github/lifecycle.json` defines commands as shell-like
 strings or argument arrays, executed directly without a shell. Readiness

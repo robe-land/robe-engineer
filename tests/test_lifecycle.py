@@ -21,6 +21,8 @@ from eng_lifecycle.cli import (
 from eng_lifecycle.config import LifecycleError, load_config
 from eng_lifecycle.evidence import sha256_bytes
 from eng_lifecycle.gitops import git_dir
+from eng_lifecycle.handoff import required_handoff_paths
+from eng_lifecycle.workspace import workspace_audit
 
 
 def run(*args: str, cwd: Path | None = None, check: bool = True):
@@ -89,6 +91,9 @@ class LifecycleTest(unittest.TestCase):
     def commit(self, message: str = "Add feature") -> int:
         path = self.repo / "feature.txt"
         path.write_text("feature\n", encoding="utf-8")
+        checkpoint_result, _ = self.checkpoint()
+        if checkpoint_result != 0:
+            return checkpoint_result
         return main(
             [
                 "commit",
@@ -163,7 +168,28 @@ class LifecycleTest(unittest.TestCase):
         remaining: tuple[str, ...] = (),
         blockers: tuple[str, ...] = (),
         next_action: str = "Continue implementation",
+        path_dispositions: tuple[dict[str, str], ...] | None = None,
+        auto_dispose: bool = True,
     ) -> tuple[int, dict[str, object]]:
+        audit = workspace_audit(self.repo, [self.repo])
+        if auto_dispose:
+            required, _ = required_handoff_paths(self.repo, "develop", audit)
+            automatic = {
+                (item["worktree"], item["path"]): {
+                    **item,
+                    "task": "test-feature",
+                    "disposition": "include",
+                    "reason": "Owned by the lifecycle test fixture",
+                }
+                for item in required
+            }
+            for item in path_dispositions or ():
+                automatic[(item["worktree"], item["path"])] = item
+            path_dispositions = tuple(
+                automatic[key] for key in sorted(automatic)
+            )
+        elif path_dispositions is None:
+            path_dispositions = ()
         args = [
             "checkpoint",
             "--repo",
@@ -179,6 +205,8 @@ class LifecycleTest(unittest.TestCase):
             args.extend(["--remaining", value])
         for value in blockers:
             args.extend(["--blocker", value])
+        for disposition in path_dispositions or ():
+            args.extend(["--path-disposition", json.dumps(disposition)])
         output = io.StringIO()
         with redirect_stdout(output):
             result = main(args)
@@ -269,6 +297,12 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(saved["remaining_work"], ["Handle the empty input case"])
         self.assertEqual(saved["known_blockers"], ["Waiting for a test fixture"])
         self.assertFalse(saved["recorded_git_state"]["worktree_clean"])
+        self.assertRegex(saved["workspace_audit_id"], r"^[0-9a-f]{32}$")
+        self.assertGreaterEqual(saved["workspace_audit_duration_seconds"], 0)
+        self.assertEqual(
+            saved["path_dispositions"][0]["path"],
+            "feature.txt",
+        )
         self.assertEqual(
             saved["recorded_git_state"]["changed_paths"], ["feature.txt"]
         )
@@ -280,7 +314,187 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(checkpoint["checkpoint_id"], saved["checkpoint_id"])
         self.assertEqual(checkpoint["recorded_git_state"], checkpoint["current_git_state"])
         self.assertTrue(checkpoint["git_state_matches"])
+        self.assertTrue(continued["ownership_verified"])
+        events = [
+            json.loads(path.read_text(encoding="utf-8"))
+            for path in (
+                git_dir(self.repo)
+                / "engineering-lifecycle-events"
+            ).glob("*.json")
+        ]
+        self.assertEqual(len(events), 2)
+        checkpoint_event = next(
+            event for event in events if event["command"] == "checkpoint"
+        )
+        self.assertEqual(checkpoint_event["outcome"], "succeeded")
+        self.assertGreaterEqual(checkpoint_event["duration_seconds"], 0)
         self.assertEqual(path.read_bytes(), before)
+
+    def test_checkpoint_requires_explicit_path_owner_and_disposition(self) -> None:
+        self.assertEqual(self.start(), 0)
+        (self.repo / "unassigned.txt").write_text("pending\n", encoding="utf-8")
+        error = io.StringIO()
+        with redirect_stderr(error):
+            result, saved = self.checkpoint(auto_dispose=False)
+
+        self.assertEqual(result, 2)
+        self.assertEqual(saved, {})
+        self.assertIn("explicit task owner and disposition", error.getvalue())
+        self.assertFalse(
+            (storage(self.repo, self.feature) / "checkpoints").exists()
+        )
+
+        events = list(
+            (git_dir(self.repo) / "engineering-lifecycle-events").glob("*.json")
+        )
+        event = json.loads(events[-1].read_text(encoding="utf-8"))
+        self.assertEqual(event["command"], "checkpoint")
+        self.assertEqual(event["outcome"], "failed")
+        self.assertGreaterEqual(event["duration_seconds"], 0)
+
+    def test_checkpoint_audits_linked_worktree_and_accepts_preserve_disposition(self) -> None:
+        self.assertEqual(self.start(), 0)
+        linked = self.base / "linked"
+        run("git", "worktree", "add", "--detach", str(linked), cwd=self.repo)
+        (linked / "local-settings.json").write_text("keep\n", encoding="utf-8")
+        disposition = {
+            "worktree": str(linked.resolve()),
+            "path": "local-settings.json",
+            "task": "workspace-local",
+            "disposition": "preserve",
+            "reason": "Keep unrelated local configuration out of this feature",
+        }
+
+        result, saved = self.checkpoint(
+            path_dispositions=(disposition,),
+            auto_dispose=False,
+        )
+
+        self.assertEqual(result, 0)
+        self.assertEqual(
+            saved["path_dispositions"],
+            [{**disposition, "worktree": str(linked.resolve())}],
+        )
+        snapshot_path = (
+            git_dir(self.repo)
+            / "engineering-lifecycle"
+            / "workspace-audits"
+            / f"{saved['workspace_audit_id']}.json"
+        )
+        snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+        self.assertTrue(snapshot["complete"])
+        self.assertTrue(
+            any(
+                worktree["path"] == str(linked.resolve())
+                for repository in snapshot["repositories"]
+                for worktree in repository["worktrees"]
+            )
+        )
+
+    def test_review_cannot_bypass_handoff_with_a_raw_commit(self) -> None:
+        self.assertEqual(self.start(), 0)
+        (self.repo / "feature.txt").write_text("committed outside CLI\n", encoding="utf-8")
+        run("git", "add", "feature.txt", cwd=self.repo)
+        run("git", "commit", "-m", "Raw feature commit", cwd=self.repo)
+        workspace_audit(self.repo, [self.repo])
+        criteria = self.base / "acceptance.txt"
+        criteria.write_text("Candidate remains correct\n", encoding="utf-8")
+        args = [
+            "review",
+            "--repo",
+            str(self.repo),
+            "--feature",
+            self.feature,
+            "--criteria-file",
+            str(criteria),
+        ]
+        error = io.StringIO()
+        with redirect_stderr(error):
+            result = main(args)
+
+        self.assertEqual(result, 2)
+        self.assertIn("requires a checkpoint", error.getvalue())
+        self.assertFalse((storage(self.repo, self.feature) / "evidence.json").exists())
+
+        result, _ = self.checkpoint()
+        self.assertEqual(result, 0)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(main(args), 0)
+        evidence = json.loads(
+            (storage(self.repo, self.feature) / "evidence.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(
+            evidence["handoff"]["checkpoint_id"],
+            self.continue_feature()[1]["latest_checkpoint"]["checkpoint_id"],
+        )
+
+    def test_review_rejects_a_path_added_after_the_latest_checkpoint(self) -> None:
+        self.assertEqual(self.start(), 0)
+        result, _ = self.checkpoint()
+        self.assertEqual(result, 0)
+        linked = self.base / "linked-after-checkpoint"
+        run("git", "worktree", "add", "--detach", str(linked), cwd=self.repo)
+        (linked / "later.txt").write_text("new path\n", encoding="utf-8")
+        criteria = self.base / "acceptance.txt"
+        criteria.write_text("Candidate remains correct\n", encoding="utf-8")
+
+        error = io.StringIO()
+        with redirect_stderr(error):
+            result = main(
+                [
+                    "review",
+                    "--repo",
+                    str(self.repo),
+                    "--feature",
+                    self.feature,
+                    "--criteria-file",
+                    str(criteria),
+                ]
+            )
+
+        self.assertEqual(result, 2)
+        self.assertIn("Workspace changed after the latest checkpoint", error.getvalue())
+
+    def test_commit_refuses_a_path_marked_preserve_without_staging_it(self) -> None:
+        self.assertEqual(self.start(), 0)
+        (self.repo / "local-settings.json").write_text("keep\n", encoding="utf-8")
+        disposition = {
+            "worktree": str(self.repo.resolve()),
+            "path": "local-settings.json",
+            "task": "workspace-local",
+            "disposition": "preserve",
+            "reason": "Keep local configuration outside this feature",
+        }
+        result, _ = self.checkpoint(
+            path_dispositions=(disposition,),
+            auto_dispose=False,
+        )
+        self.assertEqual(result, 0)
+        before = run("git", "rev-parse", "HEAD", cwd=self.repo).stdout
+        error = io.StringIO()
+        with redirect_stderr(error):
+            result = main(
+                [
+                    "commit",
+                    "--repo",
+                    str(self.repo),
+                    "--message",
+                    "Must not include local settings",
+                    "--path",
+                    "local-settings.json",
+                ]
+            )
+
+        self.assertEqual(result, 2)
+        self.assertIn("not assigned include", error.getvalue())
+        self.assertEqual(run("git", "rev-parse", "HEAD", cwd=self.repo).stdout, before)
+        self.assertEqual(
+            run("git", "diff", "--cached", "--quiet", cwd=self.repo, check=False).returncode,
+            0,
+        )
 
     def test_checkpoint_preserves_ordinary_filename_containing_arrow(self) -> None:
         self.assertEqual(self.start(), 0)
@@ -1198,7 +1412,7 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(self.commit(), 0)
         result, criteria = self.review()
         self.assertEqual(result, 0)
-        directory = next((git_dir(self.repo) / "engineering-lifecycle").iterdir())
+        directory = storage(self.repo, self.feature)
         evidence = (directory / "evidence.json").read_bytes()
         review = (directory / "review.json").read_bytes()
         self.change_policy_only(criteria)
@@ -1347,6 +1561,21 @@ class LifecycleTest(unittest.TestCase):
         criteria = self.base / "linked-criteria.txt"
         criteria.write_text("Linked worktree criterion\n", encoding="utf-8")
         common_args = ["--repo", str(worktree), "--feature", "linked", "--criteria-file", str(criteria)]
+        workspace_audit(worktree, [worktree])
+        self.assertEqual(
+            main(
+                [
+                    "checkpoint",
+                    "--repo",
+                    str(worktree),
+                    "--feature",
+                    "linked",
+                    "--next-action",
+                    "Review the linked worktree",
+                ]
+            ),
+            0,
+        )
         self.assertEqual(main(["review", *common_args]), 0)
         self.assertEqual(
             main(
@@ -1391,12 +1620,22 @@ class LifecycleTest(unittest.TestCase):
         manifest = self.repo / "pyproject.toml"
         manifest.write_text('[project]\nrequires-python = ">=3.12"\n', encoding="utf-8")
         args = ["commit", "--repo", str(self.repo), "--message", "Add metadata"]
+        self.checkpoint(
+            path_dispositions=({
+                "worktree": str(self.repo.resolve()),
+                "path": ".github/badges/python.json",
+                "task": "test-feature",
+                "disposition": "include",
+                "reason": "Generated from the staged repository metadata inputs",
+            },)
+        )
         self.assertEqual(main([*args, "--path", ".github", "--path", "pyproject.toml"]), 0)
         output = self.repo / ".github/badges/python.json"
         self.assertEqual(json.loads(output.read_text(encoding="utf-8"))["message"], ">=3.12")
 
         manifest.write_text('[project]\nrequires-python = ">=3.13"\n', encoding="utf-8")
         (self.repo / "unrelated.txt").write_text("leave unstaged\n", encoding="utf-8")
+        self.checkpoint()
         self.assertEqual(main([*args, "--path", "pyproject.toml"]), 0)
         committed = run("git", "show", "HEAD:.github/badges/python.json", cwd=self.repo).stdout
         self.assertEqual(json.loads(committed)["message"], ">=3.13")
@@ -1404,6 +1643,7 @@ class LifecycleTest(unittest.TestCase):
 
         manifest.write_text('[project]\nrequires-python = ">=3.14"\n', encoding="utf-8")
         (self.repo / "feature.txt").write_text("separate change\n", encoding="utf-8")
+        self.checkpoint()
         self.assertEqual(main([*args, "--path", "feature.txt"]), 0)
         committed = run("git", "show", "HEAD:.github/badges/python.json", cwd=self.repo).stdout
         self.assertEqual(json.loads(committed)["message"], ">=3.13")
@@ -1423,11 +1663,21 @@ class LifecycleTest(unittest.TestCase):
         manifest = self.repo / "pyproject.toml"
         manifest.write_text('[project]\nrequires-python = ">=3.12"\n', encoding="utf-8")
         args = ["commit", "--repo", str(self.repo), "--message", "Metadata"]
+        self.checkpoint(
+            path_dispositions=({
+                "worktree": str(self.repo.resolve()),
+                "path": ".github/badges/python.json",
+                "task": "test-feature",
+                "disposition": "include",
+                "reason": "Generated from the staged repository metadata inputs",
+            },)
+        )
         self.assertEqual(main([*args, "--path", ".github", "--path", "pyproject.toml"]), 0)
         output = self.repo / ".github/badges/python.json"
         output.write_text("custom change\n", encoding="utf-8")
         manifest.write_text('[project]\nrequires-python = ">=3.13"\n', encoding="utf-8")
         before = run("git", "rev-parse", "HEAD", cwd=self.repo).stdout
+        self.checkpoint()
         self.assertEqual(main([*args, "--path", "pyproject.toml"]), 2)
         self.assertEqual(output.read_text(encoding="utf-8"), "custom change\n")
         self.assertEqual(run("git", "rev-parse", "HEAD", cwd=self.repo).stdout, before)
@@ -1476,6 +1726,7 @@ class LifecycleTest(unittest.TestCase):
         path.write_text(json.dumps(config), encoding="utf-8")
         run("git", "add", ".github/lifecycle.json", cwd=self.repo)
         run("git", "commit", "-m", "Configure authorized check", cwd=self.repo)
+        self.checkpoint()
         args = ["review", "--repo", str(self.repo), "--feature", self.feature, "--criteria", "check"]
         self.assertEqual(main(args), 1)
         self.assertFalse(marker.exists())
@@ -1500,7 +1751,7 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(self.commit(), 0)
         result, criteria = self.review()
         self.assertEqual(result, 0)
-        directory = next((git_dir(self.repo) / "engineering-lifecycle").iterdir())
+        directory = storage(self.repo, self.feature)
         evidence_path = directory / "evidence.json"
         review_path = directory / "review.json"
         evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
@@ -1645,7 +1896,7 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(self.start(), 0)
         self.assertEqual(self.commit(), 0)
         _, criteria = self.review()
-        directory = next((git_dir(self.repo) / "engineering-lifecycle").iterdir())
+        directory = storage(self.repo, self.feature)
         evidence = directory / "evidence.json"
         original = evidence.read_text(encoding="utf-8")
         evidence.unlink()
