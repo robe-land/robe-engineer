@@ -1984,7 +1984,14 @@ print(json.dumps(report, sort_keys=True))
             "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>\n",
             encoding="utf-8",
         )
-        self.assertEqual(self.commit_paths("public/logo.svg"), 0)
+        (self.repo / "public/logo.svgz").write_text(
+            "compressed SVG fixture\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            self.commit_paths("public/logo.svg", "public/logo.svgz"),
+            0,
+        )
 
         result, criteria = self.review()
         self.assertEqual(result, 1)
@@ -1996,6 +2003,10 @@ print(json.dumps(report, sort_keys=True))
         self.assertEqual(evidence["visual_verification"]["status"], "failed")
         self.assertIn(
             "visual_verification_gate",
+            evidence["visual_verification"]["error"],
+        )
+        self.assertIn(
+            "public/logo.svgz",
             evidence["visual_verification"]["error"],
         )
         self.assertEqual(self.approve(criteria), 2)
