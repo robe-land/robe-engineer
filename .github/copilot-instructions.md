@@ -9,27 +9,45 @@ its architecture definitions. Treat capability status as evidence-specific:
 an accepted direction does not prove implementation, and conceptual layers
 do not require separate repositories or deployments.
 
+## Lifecycle command map
+
+Use the repository's `eng-lifecycle` commands for lifecycle operations. The
+[Engineering lifecycle CLI guide](../README.md#engineering-lifecycle-cli)
+is the authoritative command reference. This index addresses the instruction
+discovery gap recorded in [#48](https://github.com/robe-land/robe-engineer/issues/48).
+
+- Start or continue work with `start` or `continue`.
+- Record workspace ownership and handoffs with `workspace-audit` and
+  `checkpoint`.
+- Prepare and evaluate candidates with `commit`, `review`,
+  `architecture-review`, and `status`; use `approve` and `integrate` only at
+  their authorized gates.
+- Use `resume` only for interrupted post-approval integration. It recovers
+  from persisted candidate and execution state; do not manually retry or
+  recreate an integration operation.
+- Use `verify-focused` for configured diagnostics, `verify-protection` for
+  repository protection checks, and `project-reconcile` for a read-only
+  Project snapshot.
+
+Invoke these commands instead of duplicating their state tracking, workspace
+audits, configured checks, CI waits, or recovery as agent-orchestrated Git or
+GitHub procedures. `review` applies configured visual verification when
+applicable. These operations do not grant permission or replace the separate
+readiness, architectural-review, and owner-approval requirements. Only the
+user's exact `APPROVED` authorizes integration of that reviewed candidate;
+verification, review, and authorization flags do not substitute for it.
+
 ## Starting feature work
 
 Use the existing working checkout for routine feature development. Do not
 create a linked Git worktree unless the developer explicitly requests one.
 For a new feature, run `eng-lifecycle start --repo .` from the repository root.
-The command does not take a feature name or scope; it reports or allocates the
-generated branch.
-
 For an already active feature branch, use
 `eng-lifecycle continue --repo . --feature <branch>`, whether or not the branch
-tracks a remote. `continue` verifies that the requested feature is the current
-feature branch and does not create or switch branches. Do not treat `start`'s
-local-only allocation check as a restriction on continuing active work.
-
-`start` may reuse a clean, generated, local-only `feature/next-<uuid>` branch.
-Otherwise, new branch allocation is allowed only from a clean checkout of the
-configured base: the command fast-forwards that base from `origin` and creates
-a collision-resistant, local-only branch automatically. If a new feature
-cannot safely start from that base, preserve all work and stop. Do not ask for
-a routine branch name or feature scope, stash or reset changes, or silently
-switch directories or create an alternative worktree.
+tracks a remote. Follow the command's reported branch and state. If lifecycle
+startup or continuation is blocked, preserve existing work and follow the
+CLI guide; do not request a routine branch name or scope, stash or reset
+changes, or switch directories to bypass the blocker.
 
 For routine read-only Git inspection, use predictable individual commands
 such as `git status --short --branch` and `git --no-pager diff --stat`.
@@ -45,9 +63,13 @@ shell logic. Preserve command exit codes and report actual results.
 
 For repository onboarding and before integration, run
 `eng-lifecycle verify-protection --repo .`. Keep
-`.github/lifecycle.json`'s `branch_protection.branches` map aligned with every
-existing `main`, `master`, and `develop` branch and its applicable CI checks.
-Do not treat the documented GitHub Free/private exception as protected.
+`.github/lifecycle.json`'s protection map aligned with the existing
+`main`, `master`, and `develop` branches and their applicable CI checks, and
+maintain the corresponding GitHub protections. A GitHub Free/private
+exception is visible as an exception, not protection; never bypass failed or
+unverifiable checks.
+See the CLI guide and [branch protection policy](../docs/decisions/branch-protection-policy.md)
+for the full contract.
 
 Invoke lifecycle operations with `eng-lifecycle` from `PATH`, not an
 absolute or session-specific virtual-environment path. Follow the
@@ -174,22 +196,16 @@ reusable rules from an unverified assumption. Make instruction and skill
 changes through the owning repository's normal branch, verification, and
 review lifecycle.
 
-At an implementation handoff, use `eng-lifecycle checkpoint --repo . --feature
-<branch>` with repeated `--completed`, `--remaining`, and `--blocker` entries
-and a `--next-action`. Use `eng-lifecycle continue --repo . --feature
-<branch>` to retrieve the latest checkpoint. Checkpoints preserve progress
-notes and the Git state observed at recording time, not source contents; compare
-their recorded Git state with the current state before resuming. They are
-descriptive only and do not establish readiness, acceptance, or approval.
+At handoff, use `workspace-audit` and `checkpoint` with the changed paths'
+explicit dispositions and the required completed, remaining, blocker, and
+next-action details. Use `continue` to retrieve the latest checkpoint and
+compare its recorded state with the current state. Checkpoints are descriptive
+and do not establish readiness, acceptance, or approval; see the CLI guide for
+the required audit scope and disposition format.
 
-Use `eng-lifecycle verify-focused --repo . --feature <branch>` for configured
-targeted checks. Its per-feature receipts are diagnostic evidence only and do
-not replace readiness verification or alter formal lifecycle evidence. Receipts
-fingerprint tracked and nonignored untracked inputs, excluding common
-dependency, virtual-environment, cache, and generated-output directories;
-configure exact ignored inputs with
-`focused_verification_gate.fingerprint_ignored_inputs`. Matching fingerprints
-do not establish immutable execution or detect every transient mutation.
+Use `verify-focused` only for configured targeted diagnostics. Its receipts do
+not replace readiness verification or alter formal lifecycle evidence; see
+the CLI guide for fingerprint scope and limitations.
 
 Prompts should communicate the intended outcome, scope, and relevant
 constraints for the current increment. Do not require procedural prompt

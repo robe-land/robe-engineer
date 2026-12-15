@@ -22,7 +22,7 @@ A personal inventory of reusable Copilot skills, agents, and
 instructions. The catalog describes capabilities; it does not install them,
 grant permissions, or replace their owning instructions.
 
-**Explore:** [Catalog](#contents) · [Robe Land architecture collection](docs/architecture/README.md) · [Lifecycle](#lifecycle) · [Engineering decisions](docs/decisions/)
+**Explore:** [Catalog](#contents) · [Robe Land architecture collection](docs/architecture/README.md) · [Resource lifecycle](#lifecycle) · [Engineering lifecycle CLI](#engineering-lifecycle-cli) · [Engineering decisions](docs/decisions/)
 
 **Code and tests:** [Lifecycle CLI](src/eng_lifecycle/) · [Test suite](tests/)
 
@@ -190,6 +190,34 @@ complete the setup rather than using a session-specific executable path.
 
 The local, dependency-light lifecycle CLI supports readiness and
 post-approval integration.
+
+### Consumer adoption
+
+Repositories adopt the shared lifecycle CLI by pinning a reviewed,
+immutable commit from this repository and installing that same version for
+candidate preparation and CI. Each consumer owns its `.github/lifecycle.json`,
+readiness and integration checks, branch-protection configuration, and
+authorization policy. The [Robe Platform Event lifecycle
+skill](https://github.com/robe-land/robe-platform-event/blob/develop/.github/skills/feature-lifecycle/SKILL.md)
+demonstrates this pattern: it invokes the shared CLI, while the repository
+pins the CLI in its own
+[metadata requirements](https://github.com/robe-land/robe-platform-event/blob/develop/.github/requirements-metadata.txt)
+and maintains its own
+[lifecycle policy](https://github.com/robe-land/robe-platform-event/blob/develop/.github/lifecycle.json).
+
+The catalog also records a separate, repository-specific feature-lifecycle
+skill for [Mailflow](https://github.com/robe-land/mailflow). Updates here do
+not silently replace consumer instructions or change their policy. A
+consumer choosing to adopt a new CLI version reviews and pins it through its
+own lifecycle; its local skill and policy remain under that repository's
+ownership.
+
+Reusable agent and skill content follows a separate path: publication
+requires explicit approval and a new resource-qualified tag in
+[`robe-land/.github`](docs/decisions/shared-resource-publication.md).
+Consumers install the approved resource from that exact tag using the
+supported mechanism. A change to this repository's instructions or CLI does
+not itself publish or install an agent or skill.
 
 Run the required local checks from the repository root:
 
