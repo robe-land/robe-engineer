@@ -369,6 +369,29 @@ cards; missing-card coverage is reported as unassessed without an explicit
 issue-eligibility scope. Partial GraphQL responses and incomplete pagination
 are errors, not successful partial snapshots.
 
+Collect a read-only inventory of all linked worktrees for one or more
+repositories and persist the JSON evidence under the coordinator repository's
+Git metadata:
+
+```sh
+eng-lifecycle workspace-audit --repo . \
+  --workspace /path/to/repository-a \
+  --workspace /path/to/repository-b
+```
+
+The inventory records branch and commit identity, locally known upstream and
+ahead/behind counts, and staged, unstaged, untracked, and conflicted paths. It
+does not fetch remotes, switch branches, modify source files, synchronize,
+clean, or retire worktrees. Upstream counts use the tracking refs currently
+available locally; fetch and synchronization remain separate, explicitly
+authorized operations. An inaccessible worktree or a detected HEAD change
+makes the snapshot incomplete and returns a nonzero exit status. The command
+does not infer task ownership or dispositions for changed paths. Collection
+is sequential and does not lock worktrees; `complete` means every registered
+worktree was readable and its HEAD remained stable during enumeration, not
+that concurrent file edits are impossible or that the snapshot is atomic.
+Rerun the audit immediately before a handoff when that boundary matters.
+
 Receipts also include before-and-after SHA-256 content fingerprints. By
 default, the fingerprint scope is all tracked files and nonignored untracked
 files, except paths under dependency, virtual-environment, cache, build, and

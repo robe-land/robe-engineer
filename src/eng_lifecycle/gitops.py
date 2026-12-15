@@ -39,15 +39,23 @@ def run_git(
     check: bool = True,
     capture_output: bool = True,
     non_interactive: bool = False,
+    read_only: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     try:
+        env = None
+        if non_interactive or read_only:
+            env = os.environ.copy()
+        if non_interactive:
+            env["GIT_TERMINAL_PROMPT"] = "0"
+        if read_only:
+            env["GIT_OPTIONAL_LOCKS"] = "0"
         return subprocess.run(
             ["git", "-C", str(root), *args],
             check=check,
             capture_output=capture_output,
             text=True,
             stdin=subprocess.DEVNULL if non_interactive else None,
-            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"} if non_interactive else None,
+            env=env,
             timeout=300 if non_interactive else None,
         )
     except subprocess.CalledProcessError as error:

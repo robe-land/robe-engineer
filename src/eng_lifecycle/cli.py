@@ -35,6 +35,7 @@ from .gitops import (
     run_git,
 )
 from .metadata import prepare_index
+from .workspace import workspace_audit
 
 
 def branch_name(feature: str, prefix: str) -> str:
@@ -1522,6 +1523,14 @@ def cmd_project_reconcile(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_workspace_audit(args: argparse.Namespace) -> int:
+    result = workspace_audit(
+        Path(args.repo), [Path(path) for path in args.workspaces]
+    )
+    print(json_text(result))
+    return 0 if result["complete"] else 1
+
+
 def cmd_verify_protection(args: argparse.Namespace) -> int:
     from .integration import origin_repository, verify_branch_protection
 
@@ -1605,6 +1614,16 @@ def build_parser() -> argparse.ArgumentParser:
     project_reconcile.add_argument("--owner", required=True)
     project_reconcile.add_argument("--number", type=int, required=True)
     project_reconcile.set_defaults(handler=cmd_project_reconcile)
+
+    workspace_audit_parser = sub.add_parser(
+        "workspace-audit",
+        help="Collect a read-only inventory of repositories and their Git worktrees",
+    )
+    workspace_audit_parser.add_argument("--repo", default=".")
+    workspace_audit_parser.add_argument(
+        "--workspace", dest="workspaces", action="append", required=True
+    )
+    workspace_audit_parser.set_defaults(handler=cmd_workspace_audit)
 
     architecture_review = sub.add_parser("architecture-review")
     architecture_review.add_argument("--repo", default=".")
