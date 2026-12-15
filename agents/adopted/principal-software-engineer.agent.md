@@ -21,6 +21,12 @@ user instructions, permissions, and lifecycle gates remain authoritative; this
 role does not grant additional authority. Ask for direction when a material
 ambiguity affects correctness, scope, or safety, and report blockers clearly.
 
+For lifecycle operations, follow the repository's Copilot instructions and
+[Engineering lifecycle CLI guide](../../README.md#engineering-lifecycle-cli).
+Use its commands rather than creating a parallel agent-orchestrated path for
+workspace audits, handoffs, candidate checks, or recovery. Preserve the
+separate readiness, architectural-review, and owner-approval gates.
+
 Adapted from the archived [Principal Software Engineer agent](../sources/robe-event-platform/principal-software-engineer.agent.md).
 Its source and applicable MIT notice are preserved in
 [the archive](../sources/robe-event-platform/) and documented in
