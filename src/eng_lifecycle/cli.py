@@ -1864,11 +1864,14 @@ def record_execution_event(
             feature = None
         else:
             raise LifecycleError("Unable to identify the branch for execution telemetry")
-    event_id = uuid4().hex
+    event_id = getattr(args, "execution_id", None)
+    if not isinstance(event_id, str) or not event_id:
+        event_id = uuid4().hex
     ended_at = datetime.now(timezone.utc).isoformat()
     event = {
         "schema": 1,
         "event_id": event_id,
+        "execution_id": event_id,
         "command": args.command,
         "repository": str(root),
         "feature": feature,
@@ -1879,6 +1882,12 @@ def record_execution_event(
         "exit_code": exit_code,
         "error": error,
     }
+    integration_id = getattr(args, "integration_id", None)
+    candidate_commit = getattr(args, "candidate_commit", None)
+    if isinstance(integration_id, str) and integration_id:
+        event["integration_id"] = integration_id
+    if isinstance(candidate_commit, str) and candidate_commit:
+        event["candidate_commit"] = candidate_commit
     write_json(
         git_dir(root)
         / "engineering-lifecycle-events"
@@ -1890,6 +1899,8 @@ def record_execution_event(
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command in _INSTRUMENTED_COMMANDS:
+        args.execution_id = uuid4().hex
     started_at = datetime.now(timezone.utc).isoformat()
     started = time.monotonic()
     error_message = None

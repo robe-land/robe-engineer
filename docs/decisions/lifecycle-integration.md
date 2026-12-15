@@ -4,7 +4,11 @@ The shared CLI implements the approved lifecycle using Git, GitHub CLI, and
 repository-owned policy. Approval is bound to the committed candidate,
 acceptance criteria, and quality policy; it is a local workflow safeguard,
 not proof of identity. Git and GitHub are the sources of operational state,
-not a persistent phase machine.
+not a persistent phase machine. A local per-feature integration journal records
+the candidate/configuration binding, the last attempted operation, and observed
+remote check identities so an interrupted invocation can continue safely. The
+journal is coordination evidence only: it cannot make a GitHub check pass,
+create approval, or override the current GitHub/Git state.
 
 Integration requires an explicit repository review policy, named required
 checks, current successful readiness evidence, and final verification.
@@ -37,12 +41,33 @@ merge commits for automatic integration and cleanup; squash and rebase require
 a separate safe cleanup design.
 
 An interruption is resumed from Git and GitHub state using the existing
-approval and minimal local recovery information. A per-feature operating
-system lock shared by worktrees prevents concurrent integration; it releases
-automatically on process exit. Integration requires POSIX file locking.
-Tool permissions and GitHub
-authentication remain external prerequisites. Neither this decision nor the
-CLI grants permission to bypass them.
+approval and the candidate-scoped local integration journal. The journal
+binds its records to the candidate commit and tree, acceptance-criteria hash,
+quality-policy hash, repository, branch, and required CI names. For each
+required remote check it records the check/run identity and candidate commit.
+On resume, GitHub remains authoritative: the CLI re-reads the same PR and
+checks, rejects unknown status or identity, and only reuses a completed CI
+result when its candidate, configuration, and check identity still match.
+Candidate pushes already present at the exact approved commit and existing PRs
+are reused rather than repeated. An ambiguous remote create/merge outcome is
+surfaced for recovery instead of blindly issuing the operation again. Before
+requesting a merge, the journal stores an attempt ID, execution ID, PR number,
+candidate, and started state. If the merge command fails or its result cannot
+be verified, the attempt remains unknown. Resume queries that exact PR directly:
+a confirmed merged state continues cleanup, while an open or unverifiable state
+remains blocked and cannot trigger another merge request. A closed, unmerged PR
+is recorded as not merged and is not retried automatically.
+
+Lifecycle command events and integration sub-events share an execution ID;
+integration events additionally share an integration ID and identify the
+candidate and relevant PR/check reference. This makes interrupted waits
+correlatable across a later `resume` invocation without treating missing
+completion telemetry as evidence that the remote operation failed. A
+per-feature operating system lock shared by worktrees prevents concurrent
+integration; it releases automatically on process exit. Integration requires
+POSIX file locking. Tool permissions and GitHub authentication remain
+external prerequisites. Neither this decision nor the CLI grants permission
+to bypass them.
 
 GitHub's merge API can atomically match the PR head but does not bind the
 base SHA or review state. Server-side protections are needed to close races

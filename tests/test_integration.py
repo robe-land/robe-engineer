@@ -18,7 +18,11 @@ from eng_lifecycle.cli import main
 from eng_lifecycle.config import LifecycleError
 from eng_lifecycle.gitops import git_dir, run_git
 from eng_lifecycle.handoff import required_handoff_paths
-from eng_lifecycle.integration import integration_lock, required_checks
+from eng_lifecycle.integration import (
+    integration_lock,
+    required_checks,
+    run_git as integration_run_git,
+)
 from eng_lifecycle.workspace import workspace_audit
 
 
@@ -34,6 +38,7 @@ class FakeGitHub:
         self.pr: dict[str, object] | None = None
         self.created = 0
         self.merged = 0
+        self.merge_error_after_apply = False
         self.unresolved = False
         self.review_commit: str | None = None
         self.review_state: str | None = "APPROVED"
@@ -79,10 +84,27 @@ class FakeGitHub:
             "mergeCommit": None,
             "reviewDecision": "APPROVED",
             "author": {"login": "contributor"},
-            "statusCheckRollup": [
-                {"name": "unit", "status": "COMPLETED", "conclusion": "SUCCESS"}
-            ],
+            "statusCheckRollup": [self.ci_check()],
             "url": "https://github.com/example/repo/pull/7",
+        }
+
+    def ci_check(
+        self,
+        *,
+        status: str = "COMPLETED",
+        conclusion: str | None = "SUCCESS",
+        run_id: int = 123,
+    ) -> dict[str, object]:
+        return {
+            "name": "unit",
+            "status": status,
+            "conclusion": conclusion if status == "COMPLETED" else None,
+            "databaseId": run_id,
+            "workflowName": "Verify",
+            "detailsUrl": (
+                f"https://github.com/example/repo/actions/runs/{run_id}/job/{run_id + 1}"
+            ),
+            "startedAt": "2026-12-15T10:00:00Z",
         }
 
     def json_call(self, root: Path, args: list[str]) -> object:
@@ -160,6 +182,9 @@ class FakeGitHub:
             git(clone, "config", "user.email", "integration@example.invalid")
             git(clone, "merge", "--no-ff", "origin/feature/example", "-m", "Merge feature")
             git(clone, "push", "origin", "develop")
+            if self.merge_error_after_apply:
+                self.merge_error_after_apply = False
+                raise LifecycleError("GitHub command timed out: pr merge")
             self.pr["state"] = "MERGED"
             self.pr["mergeCommit"] = {"oid": git(clone, "rev-parse", "HEAD")}
             return ""
@@ -836,7 +861,7 @@ class IntegrationTest(unittest.TestCase):
                     self.fake.pr["statusCheckRollup"] = []
                 elif views == 2:
                     self.fake.pr["statusCheckRollup"] = [
-                        {"name": "unit", "status": "COMPLETED", "conclusion": "SUCCESS"}
+                        self.fake.ci_check()
                     ]
                     self.fake.pr["mergeable"] = "UNKNOWN"
                 else:
@@ -848,6 +873,177 @@ class IntegrationTest(unittest.TestCase):
             result, output = self.call()
         self.assertEqual(result, 0, output)
         self.assertEqual(sleep.call_count, 2)
+
+    def test_interrupted_ci_wait_resumes_same_run_without_repeating_push_or_pr(self) -> None:
+        self.approve()
+        original = self.fake.command
+        run_id = 49582496548
+
+        def pending_after_create(root: Path, args: list[str]) -> str:
+            result = original(root, args)
+            if args[:2] == ["pr", "create"]:
+                assert self.fake.pr is not None
+                self.fake.pr["statusCheckRollup"] = [
+                    self.fake.ci_check(status="IN_PROGRESS", run_id=run_id)
+                ]
+            return result
+
+        with patch("eng_lifecycle.integration.gh", side_effect=pending_after_create), \
+                patch("eng_lifecycle.integration.sleep", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                main(["integrate", *self.args])
+
+        assert self.fake.pr is not None
+        self.assertEqual(self.fake.created, 1)
+        directory = next((git_dir(self.repo) / "engineering-lifecycle").iterdir())
+        state_path = directory / "integration-state.json"
+        interrupted_state = json.loads(state_path.read_text(encoding="utf-8"))
+        first_execution = interrupted_state["active_execution_id"]
+        self.assertEqual(
+            interrupted_state["ci_checks"]["unit"]["run_id"], str(run_id)
+        )
+        self.fake.pr["statusCheckRollup"] = [self.fake.ci_check(run_id=run_id)]
+
+        with patch(
+            "eng_lifecycle.integration.run_git", wraps=integration_run_git
+        ) as git_spy:
+            result, output = self.call("resume")
+
+        self.assertEqual(result, 0, output)
+        self.assertEqual(self.fake.created, 1)
+        self.assertEqual(self.fake.merged, 1)
+        pushes = [
+            call for call in git_spy.call_args_list
+            if len(call.args) > 1
+            and call.args[1]
+            and call.args[1][0] == "push"
+            and not any(
+                argument.startswith("--force-with-lease=")
+                for argument in call.args[1]
+            )
+        ]
+        self.assertEqual(pushes, [])
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["identity"]["candidate_commit"], self.candidate)
+        self.assertEqual(state["ci_checks"]["unit"]["run_id"], str(run_id))
+        events = [
+            json.loads(path.read_text(encoding="utf-8"))
+            for path in (directory / "integration-events" / state["integration_id"]).glob(
+                "*.json"
+            )
+        ]
+        recovered = next(
+            event for event in events
+            if event["event_type"] == "interruption_recovered"
+        )
+        self.assertEqual(recovered["details"]["previous_execution_id"], first_execution)
+        self.assertTrue(
+            any(event["event_type"] == "ci_wait_interrupted" for event in events)
+        )
+        command_event = json.loads(
+            (
+                git_dir(self.repo)
+                / "engineering-lifecycle-events"
+                / f"{state['active_execution_id']}.json"
+            ).read_text(encoding="utf-8")
+        )
+        self.assertEqual(command_event["integration_id"], state["integration_id"])
+        self.assertEqual(command_event["candidate_commit"], self.candidate)
+
+    def test_interrupted_after_ci_success_reuses_only_matching_check_identity(self) -> None:
+        self.approve()
+        self.fake.create_pr()
+        with patch(
+            "eng_lifecycle.integration.validate_review_opinions",
+            side_effect=KeyboardInterrupt,
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                main(["integrate", *self.args])
+
+        assert self.fake.pr is not None
+        directory = next((git_dir(self.repo) / "engineering-lifecycle").iterdir())
+        state_path = directory / "integration-state.json"
+        interrupted_state = json.loads(state_path.read_text(encoding="utf-8"))
+        first_execution = interrupted_state["active_execution_id"]
+        self.assertEqual(interrupted_state["ci_status"], "passed")
+
+        result, output = self.call("resume")
+
+        self.assertEqual(result, 0, output)
+        self.assertEqual(self.fake.merged, 1)
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        events = [
+            json.loads(path.read_text(encoding="utf-8"))
+            for path in (directory / "integration-events" / state["integration_id"]).glob(
+                "*.json"
+            )
+        ]
+        reused = next(
+            event for event in events
+            if event["event_type"] == "ci_result_reused"
+            and event["execution_id"] != first_execution
+        )
+        self.assertEqual(reused["details"]["status"], "passed")
+        self.assertEqual(
+            reused["details"]["checks"]["unit"]["candidate_commit"], self.candidate
+        )
+        self.assertEqual(self.fake.created, 0)
+
+    def test_changed_ci_identity_invalidates_a_previously_passed_result(self) -> None:
+        self.approve()
+        self.fake.create_pr()
+        with patch(
+            "eng_lifecycle.integration.validate_review_opinions",
+            side_effect=KeyboardInterrupt,
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                main(["integrate", *self.args])
+
+        assert self.fake.pr is not None
+        directory = next((git_dir(self.repo) / "engineering-lifecycle").iterdir())
+        state_path = directory / "integration-state.json"
+        interrupted_state = json.loads(state_path.read_text(encoding="utf-8"))
+        first_execution = interrupted_state["active_execution_id"]
+        self.fake.pr["statusCheckRollup"] = [self.fake.ci_check(run_id=456)]
+
+        result, output = self.call("resume")
+
+        self.assertEqual(result, 0, output)
+        self.assertEqual(self.fake.merged, 1)
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        events = [
+            json.loads(path.read_text(encoding="utf-8"))
+            for path in (directory / "integration-events" / state["integration_id"]).glob(
+                "*.json"
+            )
+        ]
+        changed = next(
+            event for event in events
+            if event["event_type"] == "ci_identity_changed"
+            and event["execution_id"] != first_execution
+        )
+        self.assertTrue(changed["details"]["previous_result_invalidated"])
+        self.assertFalse(
+            any(
+                event["event_type"] == "ci_result_reused"
+                and event["execution_id"] != first_execution
+                for event in events
+            )
+        )
+
+    def test_unknown_ci_status_is_reported_instead_of_waited_as_pending(self) -> None:
+        self.approve()
+        self.fake.create_pr()
+        assert self.fake.pr is not None
+        self.fake.pr["statusCheckRollup"] = [
+            self.fake.ci_check(status="UNRECOGNIZED")
+        ]
+
+        result, output = self.call()
+
+        self.assertEqual(result, 2)
+        self.assertIn("Unknown CI check status", output)
+        self.assertEqual(self.fake.merged, 0)
 
     def test_skipped_and_duplicate_required_checks_fail_closed(self) -> None:
         pr: dict[str, object] = {"statusCheckRollup": [
@@ -885,7 +1081,7 @@ class IntegrationTest(unittest.TestCase):
         self.assertIn("required CI", output)
         self.assertEqual(self.fake.merged, 0)
         self.fake.pr["statusCheckRollup"] = [
-            {"name": "unit", "status": "COMPLETED", "conclusion": "SUCCESS"}
+            self.fake.ci_check()
         ]
         self.fake.unresolved = True
         result, output = self.call("resume")
@@ -1186,6 +1382,106 @@ class IntegrationTest(unittest.TestCase):
         self.assertEqual(result, 0, output)
         self.assertEqual(self.fake.merged, 1)
         self.assertEqual(self.remote_feature(), "")
+
+    def test_ambiguous_merge_outcome_reconciles_without_retry(self) -> None:
+        self.approve()
+        self.fake.create_pr()
+        self.fake.merge_error_after_apply = True
+        base_before = git(self.repo, "ls-remote", "origin", "refs/heads/develop").split()[0]
+
+        result, output = self.call()
+
+        self.assertEqual(result, 2)
+        self.assertIn("unknown outcome", output)
+        self.assertEqual(self.fake.merged, 1)
+        assert self.fake.pr is not None
+        self.assertEqual(self.fake.pr["state"], "OPEN")
+        base_after = git(self.repo, "ls-remote", "origin", "refs/heads/develop").split()[0]
+        self.assertNotEqual(base_after, base_before)
+
+        directory = next((git_dir(self.repo) / "engineering-lifecycle").iterdir())
+        state_path = directory / "integration-state.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        attempt = state["merge_attempt"]
+        attempt_id = attempt["attempt_id"]
+        attempt_execution = attempt["execution_id"]
+        self.assertEqual(attempt["candidate_commit"], self.candidate)
+        self.assertEqual(attempt["pr_number"], 7)
+        self.assertEqual(attempt["status"], "unknown")
+        self.assertIn("timed out", attempt["command_error"])
+
+        events_path = directory / "integration-events" / state["integration_id"]
+        events = [
+            json.loads(path.read_text(encoding="utf-8"))
+            for path in events_path.glob("*.json")
+        ]
+        started = next(
+            event for event in events
+            if event["event_type"] == "merge_started"
+        )
+        self.assertEqual(started["details"]["attempt_id"], attempt_id)
+        self.assertEqual(started["execution_id"], attempt_execution)
+
+        result, output = self.call("resume")
+
+        self.assertEqual(result, 2)
+        self.assertIn("still reports the PR as OPEN", output)
+        self.assertEqual(self.fake.merged, 1)
+        self.assertEqual(self.fake.created, 0)
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["operations"]["merge"], "unknown")
+        self.assertEqual(state["merge_attempt"]["attempt_id"], attempt_id)
+
+        self.fake.pr["state"] = "MERGED"
+        self.fake.pr["mergeCommit"] = {"oid": base_after}
+        result, output = self.call("resume")
+
+        self.assertEqual(result, 0, output)
+        self.assertEqual(self.fake.merged, 1)
+        self.assertEqual(self.fake.created, 0)
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["operations"]["merge"], "completed")
+        self.assertEqual(state["merge_attempt"]["status"], "confirmed_merged")
+        events = [
+            json.loads(path.read_text(encoding="utf-8"))
+            for path in events_path.glob("*.json")
+        ]
+        reconciled = next(
+            event for event in events
+            if event["event_type"] == "merge_attempt_reconciled"
+        )
+        self.assertEqual(reconciled["details"]["attempt_id"], attempt_id)
+        self.assertEqual(reconciled["details"]["outcome"], "merged")
+
+    def test_legacy_started_merge_state_does_not_retry_open_pr(self) -> None:
+        self.approve()
+        self.fake.create_pr()
+
+        def interrupted_before_merge(root: Path, args: list[str]) -> str:
+            if args[:2] == ["pr", "merge"]:
+                raise KeyboardInterrupt
+            return self.fake.command(root, args)
+
+        with patch("eng_lifecycle.integration.gh", side_effect=interrupted_before_merge):
+            with self.assertRaises(KeyboardInterrupt):
+                main(["integrate", *self.args])
+
+        directory = next((git_dir(self.repo) / "engineering-lifecycle").iterdir())
+        state_path = directory / "integration-state.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["operations"]["merge"], "started")
+        state.pop("merge_attempt")
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+
+        result, output = self.call("resume")
+
+        self.assertEqual(result, 2)
+        self.assertIn("still reports the PR as OPEN", output)
+        self.assertEqual(self.fake.merged, 0)
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["operations"]["merge"], "unknown")
+        self.assertTrue(state["merge_attempt"]["recovered_from_legacy_state"])
+        self.assertEqual(state["merge_attempt"]["status"], "unknown")
 
     def test_remote_branch_race_is_blocked_by_lease(self) -> None:
         self.approve()
