@@ -1295,6 +1295,32 @@ def start_or_resume_integration(
         state = prior
         previous_execution = state.get("active_execution_id")
         previous_phase = state.get("phase")
+        operations = state["operations"]
+        assert isinstance(operations, dict)
+        if operations.get("merge") in ("started", "unknown"):
+            attempt = state.get("merge_attempt")
+            if attempt is None:
+                attempt = {
+                    "attempt_id": uuid4().hex,
+                    "execution_id": previous_execution,
+                    "pr_number": state.get("pr_number"),
+                    "candidate_commit": identity["candidate_commit"],
+                    "status": "unknown",
+                    "started_at": state.get("updated_at"),
+                    "recovered_from_legacy_state": True,
+                }
+                state["merge_attempt"] = attempt
+            elif not isinstance(attempt, dict) or attempt.get("status") not in (
+                "started",
+                "unknown",
+            ):
+                raise LifecycleError(
+                    "Persisted merge operation has an invalid attempt state"
+                )
+            else:
+                attempt["status"] = "unknown"
+            operations["merge"] = "unknown"
+            state["phase"] = "merge_outcome_unknown"
         interrupted = False
         if isinstance(previous_execution, str) and previous_execution != execution_id:
             completion = (
@@ -1352,6 +1378,7 @@ def start_or_resume_integration(
             "merge": "not_started",
             "cleanup": "not_started",
         },
+        "merge_attempt": None,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
     save_integration_state(root, branch, state)
@@ -1430,6 +1457,92 @@ def update_pull_request_state(
                 "current_head_commit": current_head,
             },
         )
+
+
+def mark_merge_attempt_unknown(
+    root: Path,
+    branch: str,
+    state: dict[str, object],
+    args: argparse.Namespace,
+    *,
+    command_error: str | None = None,
+    reconciliation_error: str | None = None,
+    remote_state: str | None = None,
+) -> None:
+    attempt = state.get("merge_attempt")
+    operations = state.get("operations")
+    if not isinstance(attempt, dict) or not isinstance(operations, dict):
+        raise LifecycleError("Integration state has no merge attempt to reconcile")
+    attempt["status"] = "unknown"
+    attempt["last_updated_at"] = datetime.now(timezone.utc).isoformat()
+    if command_error is not None:
+        attempt["command_error"] = command_error
+    if reconciliation_error is not None:
+        attempt["last_reconciliation_error"] = reconciliation_error
+    if remote_state is not None:
+        attempt["last_remote_state"] = remote_state
+        attempt["last_reconciled_at"] = attempt["last_updated_at"]
+    operations["merge"] = "unknown"
+    state["phase"] = "merge_outcome_unknown"
+    save_integration_state(root, branch, state)
+    record_integration_event(
+        root,
+        branch,
+        state,
+        args,
+        "merge_outcome_unknown",
+        {
+            "attempt_id": attempt.get("attempt_id"),
+            "attempt_execution_id": attempt.get("execution_id"),
+            "pr_number": attempt.get("pr_number"),
+            "command_error": command_error,
+            "reconciliation_error": reconciliation_error,
+            "remote_state": remote_state,
+        },
+    )
+
+
+def record_merge_attempt_resolution(
+    root: Path,
+    branch: str,
+    state: dict[str, object],
+    args: argparse.Namespace,
+    *,
+    outcome: str,
+    remote_state: str,
+    merge_commit: object = None,
+) -> None:
+    attempt = state.get("merge_attempt")
+    operations = state.get("operations")
+    if not isinstance(attempt, dict) or not isinstance(operations, dict):
+        raise LifecycleError("Integration state has no merge attempt to reconcile")
+    resolved_at = datetime.now(timezone.utc).isoformat()
+    attempt["status"] = (
+        "confirmed_merged" if outcome == "merged" else "confirmed_not_merged"
+    )
+    attempt["last_remote_state"] = remote_state
+    attempt["last_reconciled_at"] = resolved_at
+    attempt["resolved_at"] = resolved_at
+    if merge_commit is not None:
+        attempt["merge_commit"] = merge_commit
+    operations["merge"] = "completed" if outcome == "merged" else "not_merged"
+    state["phase"] = "cleanup" if outcome == "merged" else "merge_not_merged"
+    save_integration_state(root, branch, state)
+    record_integration_event(
+        root,
+        branch,
+        state,
+        args,
+        "merge_attempt_reconciled",
+        {
+            "attempt_id": attempt.get("attempt_id"),
+            "attempt_execution_id": attempt.get("execution_id"),
+            "pr_number": attempt.get("pr_number"),
+            "outcome": outcome,
+            "remote_state": remote_state,
+            "merge_commit": merge_commit,
+        },
+    )
 
 
 def final_checks(
@@ -2019,8 +2132,44 @@ def integrate_locked(root: Path, branch: str, args: argparse.Namespace) -> int:
     }
     state = start_or_resume_integration(root, branch, state_identity, args)
     current = current_branch(root)
-    pr = find_pr(root, repository, branch)
-    number: int | None = None
+    operations = state["operations"]
+    assert isinstance(operations, dict)
+    unresolved_merge = operations.get("merge") in ("started", "unknown")
+    if unresolved_merge:
+        attempt = state.get("merge_attempt")
+        if not isinstance(attempt, dict):
+            raise LifecycleError(
+                "A previous merge attempt has no persisted identity; refusing to retry"
+            )
+        recorded_number = attempt.get("pr_number")
+        if type(recorded_number) is not int:
+            raise LifecycleError(
+                "A previous merge attempt has no recorded pull request; refusing to retry"
+            )
+        try:
+            pr = pull_request(root, repository, recorded_number)
+            if validate_pr(pr, branch, config.base, candidate) != recorded_number:
+                raise LifecycleError(
+                    "GitHub returned a different pull request during merge reconciliation"
+                )
+        except LifecycleError as error:
+            mark_merge_attempt_unknown(
+                root,
+                branch,
+                state,
+                args,
+                reconciliation_error=str(error),
+            )
+            raise LifecycleError(
+                f"Merge attempt {attempt.get('attempt_id')} for PR #{recorded_number} "
+                "remains unresolved because GitHub's authoritative state could not "
+                "be verified. No merge request was retried; run resume again after "
+                "GitHub state is available."
+            ) from error
+        number: int | None = recorded_number
+    else:
+        pr = find_pr(root, repository, branch)
+        number = None
     if pr is not None:
         number = validate_pr(pr, branch, config.base, None)
         update_pull_request_state(root, branch, state, args, pr, number)
@@ -2028,6 +2177,16 @@ def integrate_locked(root: Path, branch: str, args: argparse.Namespace) -> int:
             validate_pr(pr, branch, config.base, candidate)
             operations = state["operations"]
             assert isinstance(operations, dict)
+            if unresolved_merge:
+                record_merge_attempt_resolution(
+                    root,
+                    branch,
+                    state,
+                    args,
+                    outcome="merged",
+                    remote_state="MERGED",
+                    merge_commit=pr.get("mergeCommit"),
+                )
             operations["pr_creation"] = "completed"
             operations["merge"] = "completed"
             state["phase"] = "cleanup"
@@ -2057,7 +2216,49 @@ def integrate_locked(root: Path, branch: str, args: argparse.Namespace) -> int:
             }))
             return 0
         if pr.get("state") != "OPEN":
+            if unresolved_merge and pr.get("state") == "CLOSED":
+                record_merge_attempt_resolution(
+                    root,
+                    branch,
+                    state,
+                    args,
+                    outcome="not_merged",
+                    remote_state="CLOSED",
+                )
+                raise LifecycleError(
+                    f"GitHub confirms the previous merge attempt did not merge PR "
+                    f"#{number}; the PR is closed. No merge request was retried."
+                )
+            if unresolved_merge:
+                remote_state = pr.get("state")
+                remote_state = remote_state if isinstance(remote_state, str) else repr(remote_state)
+                mark_merge_attempt_unknown(
+                    root,
+                    branch,
+                    state,
+                    args,
+                    remote_state=remote_state,
+                )
+                raise LifecycleError(
+                    f"Merge attempt {state['merge_attempt'].get('attempt_id')} for "
+                    f"PR #{number} remains unresolved; GitHub reports state "
+                    f"{remote_state!r}. No merge request was retried."
+                )
             raise LifecycleError("Existing pull request is not open")
+        if unresolved_merge:
+            mark_merge_attempt_unknown(
+                root,
+                branch,
+                state,
+                args,
+                remote_state="OPEN",
+            )
+            raise LifecycleError(
+                f"Merge attempt {state['merge_attempt'].get('attempt_id')} for PR "
+                f"#{number} remains unresolved; GitHub still reports the PR as OPEN. "
+                "No merge request was retried. Reconcile the PR's merge activity "
+                "with GitHub before resuming."
+            )
         operations = state["operations"]
         assert isinstance(operations, dict)
         operations["pr_creation"] = "completed"
@@ -2345,34 +2546,93 @@ def integrate_locked(root: Path, branch: str, args: argparse.Namespace) -> int:
     ensure_binding(root, branch, args, binding)
     operations = state["operations"]
     assert isinstance(operations, dict)
+    merge_attempt = {
+        "attempt_id": uuid4().hex,
+        "execution_id": args.execution_id,
+        "pr_number": number,
+        "candidate_commit": candidate,
+        "status": "started",
+        "started_at": datetime.now(timezone.utc).isoformat(),
+    }
+    state["merge_attempt"] = merge_attempt
     operations["merge"] = "started"
     state["phase"] = "merging"
     save_integration_state(root, branch, state)
     record_integration_event(
-        root, branch, state, args, "merge_started", {"pr_number": number}
+        root,
+        branch,
+        state,
+        args,
+        "merge_started",
+        {"pr_number": number, "attempt_id": merge_attempt["attempt_id"]},
     )
-    gh(root, [
-        "pr", "merge", str(number), "--repo", repository, "--merge",
-        "--match-head-commit", candidate,
-    ])
-    merged = pull_request(root, repository, number)
-    if validate_pr(merged, branch, config.base, candidate) != number:
-        raise LifecycleError("Pull request identity changed after merge")
-    if merged.get("state") != "MERGED":
-        state["phase"] = "merge_outcome_unknown"
-        save_integration_state(root, branch, state)
-        record_integration_event(
+    merge_command_error: str | None = None
+    try:
+        gh(root, [
+            "pr", "merge", str(number), "--repo", repository, "--merge",
+            "--match-head-commit", candidate,
+        ])
+    except LifecycleError as error:
+        merge_command_error = str(error)
+        mark_merge_attempt_unknown(
             root,
             branch,
             state,
             args,
-            "merge_outcome_unknown",
-            {"pr_number": number, "state": merged.get("state")},
+            command_error=merge_command_error,
+        )
+    try:
+        merged = pull_request(root, repository, number)
+        if validate_pr(merged, branch, config.base, candidate) != number:
+            raise LifecycleError("Pull request identity changed after merge")
+    except LifecycleError as error:
+        mark_merge_attempt_unknown(
+            root,
+            branch,
+            state,
+            args,
+            command_error=merge_command_error,
+            reconciliation_error=str(error),
         )
         raise LifecycleError(
-            "GitHub did not confirm the pull request merge; run resume to "
-            "inspect the remote result before retrying"
+            f"Merge attempt {merge_attempt['attempt_id']} for PR #{number} has an "
+            "unknown outcome because GitHub's authoritative state could not be "
+            "verified. Run resume to reconcile the same PR; no merge will be "
+            "retried while this attempt is unresolved."
+        ) from error
+    remote_state = merged.get("state")
+    if remote_state != "MERGED":
+        if remote_state == "CLOSED":
+            record_merge_attempt_resolution(
+                root,
+                branch,
+                state,
+                args,
+                outcome="not_merged",
+                remote_state="CLOSED",
+            )
+            raise LifecycleError(
+                f"GitHub confirms PR #{number} closed without merging. No merge "
+                "request was retried."
+            )
+        remote_state = remote_state if isinstance(remote_state, str) else repr(remote_state)
+        mark_merge_attempt_unknown(
+            root,
+            branch,
+            state,
+            args,
+            command_error=merge_command_error,
+            remote_state=remote_state,
         )
+        raise LifecycleError(
+            f"Merge attempt {merge_attempt['attempt_id']} for PR #{number} has an "
+            f"unknown outcome; GitHub reports state {remote_state!r}. No merge "
+            "request was retried. Run resume to reconcile the same PR."
+        )
+    merge_attempt["status"] = "confirmed_merged"
+    merge_attempt["last_remote_state"] = "MERGED"
+    merge_attempt["resolved_at"] = datetime.now(timezone.utc).isoformat()
+    merge_attempt["merge_commit"] = merged.get("mergeCommit")
     operations["merge"] = "completed"
     state["phase"] = "cleanup"
     save_integration_state(root, branch, state)
@@ -2382,7 +2642,12 @@ def integrate_locked(root: Path, branch: str, args: argparse.Namespace) -> int:
         state,
         args,
         "merge_completed",
-        {"pr_number": number, "merge_commit": merged.get("mergeCommit")},
+        {
+            "pr_number": number,
+            "merge_commit": merged.get("mergeCommit"),
+            "attempt_id": merge_attempt["attempt_id"],
+            "command_error": merge_command_error,
+        },
     )
     working_branch = cleanup(
         root, config, branch, candidate, merged, identity, args, binding

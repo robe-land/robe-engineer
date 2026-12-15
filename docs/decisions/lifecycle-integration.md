@@ -50,7 +50,13 @@ checks, rejects unknown status or identity, and only reuses a completed CI
 result when its candidate, configuration, and check identity still match.
 Candidate pushes already present at the exact approved commit and existing PRs
 are reused rather than repeated. An ambiguous remote create/merge outcome is
-surfaced for recovery instead of blindly issuing the operation again.
+surfaced for recovery instead of blindly issuing the operation again. Before
+requesting a merge, the journal stores an attempt ID, execution ID, PR number,
+candidate, and started state. If the merge command fails or its result cannot
+be verified, the attempt remains unknown. Resume queries that exact PR directly:
+a confirmed merged state continues cleanup, while an open or unverifiable state
+remains blocked and cannot trigger another merge request. A closed, unmerged PR
+is recorded as not merged and is not retried automatically.
 
 Lifecycle command events and integration sub-events share an execution ID;
 integration events additionally share an integration ID and identify the

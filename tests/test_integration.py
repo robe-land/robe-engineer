@@ -38,6 +38,7 @@ class FakeGitHub:
         self.pr: dict[str, object] | None = None
         self.created = 0
         self.merged = 0
+        self.merge_error_after_apply = False
         self.unresolved = False
         self.review_commit: str | None = None
         self.review_state: str | None = "APPROVED"
@@ -181,6 +182,9 @@ class FakeGitHub:
             git(clone, "config", "user.email", "integration@example.invalid")
             git(clone, "merge", "--no-ff", "origin/feature/example", "-m", "Merge feature")
             git(clone, "push", "origin", "develop")
+            if self.merge_error_after_apply:
+                self.merge_error_after_apply = False
+                raise LifecycleError("GitHub command timed out: pr merge")
             self.pr["state"] = "MERGED"
             self.pr["mergeCommit"] = {"oid": git(clone, "rev-parse", "HEAD")}
             return ""
@@ -1378,6 +1382,106 @@ class IntegrationTest(unittest.TestCase):
         self.assertEqual(result, 0, output)
         self.assertEqual(self.fake.merged, 1)
         self.assertEqual(self.remote_feature(), "")
+
+    def test_ambiguous_merge_outcome_reconciles_without_retry(self) -> None:
+        self.approve()
+        self.fake.create_pr()
+        self.fake.merge_error_after_apply = True
+        base_before = git(self.repo, "ls-remote", "origin", "refs/heads/develop").split()[0]
+
+        result, output = self.call()
+
+        self.assertEqual(result, 2)
+        self.assertIn("unknown outcome", output)
+        self.assertEqual(self.fake.merged, 1)
+        assert self.fake.pr is not None
+        self.assertEqual(self.fake.pr["state"], "OPEN")
+        base_after = git(self.repo, "ls-remote", "origin", "refs/heads/develop").split()[0]
+        self.assertNotEqual(base_after, base_before)
+
+        directory = next((git_dir(self.repo) / "engineering-lifecycle").iterdir())
+        state_path = directory / "integration-state.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        attempt = state["merge_attempt"]
+        attempt_id = attempt["attempt_id"]
+        attempt_execution = attempt["execution_id"]
+        self.assertEqual(attempt["candidate_commit"], self.candidate)
+        self.assertEqual(attempt["pr_number"], 7)
+        self.assertEqual(attempt["status"], "unknown")
+        self.assertIn("timed out", attempt["command_error"])
+
+        events_path = directory / "integration-events" / state["integration_id"]
+        events = [
+            json.loads(path.read_text(encoding="utf-8"))
+            for path in events_path.glob("*.json")
+        ]
+        started = next(
+            event for event in events
+            if event["event_type"] == "merge_started"
+        )
+        self.assertEqual(started["details"]["attempt_id"], attempt_id)
+        self.assertEqual(started["execution_id"], attempt_execution)
+
+        result, output = self.call("resume")
+
+        self.assertEqual(result, 2)
+        self.assertIn("still reports the PR as OPEN", output)
+        self.assertEqual(self.fake.merged, 1)
+        self.assertEqual(self.fake.created, 0)
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["operations"]["merge"], "unknown")
+        self.assertEqual(state["merge_attempt"]["attempt_id"], attempt_id)
+
+        self.fake.pr["state"] = "MERGED"
+        self.fake.pr["mergeCommit"] = {"oid": base_after}
+        result, output = self.call("resume")
+
+        self.assertEqual(result, 0, output)
+        self.assertEqual(self.fake.merged, 1)
+        self.assertEqual(self.fake.created, 0)
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["operations"]["merge"], "completed")
+        self.assertEqual(state["merge_attempt"]["status"], "confirmed_merged")
+        events = [
+            json.loads(path.read_text(encoding="utf-8"))
+            for path in events_path.glob("*.json")
+        ]
+        reconciled = next(
+            event for event in events
+            if event["event_type"] == "merge_attempt_reconciled"
+        )
+        self.assertEqual(reconciled["details"]["attempt_id"], attempt_id)
+        self.assertEqual(reconciled["details"]["outcome"], "merged")
+
+    def test_legacy_started_merge_state_does_not_retry_open_pr(self) -> None:
+        self.approve()
+        self.fake.create_pr()
+
+        def interrupted_before_merge(root: Path, args: list[str]) -> str:
+            if args[:2] == ["pr", "merge"]:
+                raise KeyboardInterrupt
+            return self.fake.command(root, args)
+
+        with patch("eng_lifecycle.integration.gh", side_effect=interrupted_before_merge):
+            with self.assertRaises(KeyboardInterrupt):
+                main(["integrate", *self.args])
+
+        directory = next((git_dir(self.repo) / "engineering-lifecycle").iterdir())
+        state_path = directory / "integration-state.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["operations"]["merge"], "started")
+        state.pop("merge_attempt")
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+
+        result, output = self.call("resume")
+
+        self.assertEqual(result, 2)
+        self.assertIn("still reports the PR as OPEN", output)
+        self.assertEqual(self.fake.merged, 0)
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["operations"]["merge"], "unknown")
+        self.assertTrue(state["merge_attempt"]["recovered_from_legacy_state"])
+        self.assertEqual(state["merge_attempt"]["status"], "unknown")
 
     def test_remote_branch_race_is_blocked_by_lease(self) -> None:
         self.approve()
