@@ -1669,8 +1669,12 @@ def cmd_integrate(args: argparse.Namespace) -> int:
     ensure_no_git_operation(root)
     if args.command == "resume" and current_branch(root) != branch:
         audit = audit_workspaces(root)
-        required_handoff_paths(root, config.base, audit)
-        validate_handoff([], set(), latest_checkpoint(root, branch))
+        required, feature_paths = required_handoff_paths(root, config.base, audit)
+        validate_handoff(
+            required,
+            feature_paths,
+            latest_checkpoint(root, branch),
+        )
     else:
         branch = feature_branch(root, config.feature_prefix, args.feature)
         validate_current_handoff(root, config, branch)

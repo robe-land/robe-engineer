@@ -20,6 +20,7 @@ _VISUAL_SUFFIXES = {
     ".sass",
     ".scss",
     ".svelte",
+    ".svg",
     ".tsx",
     ".vue",
 }

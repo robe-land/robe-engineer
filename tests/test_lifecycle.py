@@ -611,6 +611,38 @@ print(json.dumps(report, sort_keys=True))
         self.assertEqual(result, 2)
         self.assertIn("Workspace changed after the latest checkpoint", error.getvalue())
 
+    def test_resume_from_base_rejects_workspace_path_added_after_checkpoint(self) -> None:
+        self.assertEqual(self.start(), 0)
+        result, _ = self.checkpoint()
+        self.assertEqual(result, 0)
+        linked = self.base / "linked-after-checkpoint"
+        run("git", "worktree", "add", "--detach", str(linked), cwd=self.repo)
+        (linked / "later.txt").write_text("new path\n", encoding="utf-8")
+        run("git", "switch", "develop", cwd=self.repo)
+        criteria = self.base / "acceptance.txt"
+        criteria.write_text("Candidate remains correct\n", encoding="utf-8")
+
+        error = io.StringIO()
+        with (
+            patch("eng_lifecycle.integration.integrate") as integrate,
+            redirect_stderr(error),
+        ):
+            result = main(
+                [
+                    "resume",
+                    "--repo",
+                    str(self.repo),
+                    "--feature",
+                    self.feature,
+                    "--criteria-file",
+                    str(criteria),
+                ]
+            )
+
+        self.assertEqual(result, 2)
+        self.assertIn("Workspace changed after the latest checkpoint", error.getvalue())
+        integrate.assert_not_called()
+
     def test_commit_refuses_a_path_marked_preserve_without_staging_it(self) -> None:
         self.assertEqual(self.start(), 0)
         (self.repo / "local-settings.json").write_text("keep\n", encoding="utf-8")
@@ -1930,6 +1962,29 @@ print(json.dumps(report, sort_keys=True))
         (self.repo / "src/ui").mkdir(parents=True)
         (self.repo / "src/ui/view.tsx").write_text("export default 1\n", encoding="utf-8")
         self.assertEqual(self.commit_paths("src/ui/view.tsx"), 0)
+
+        result, criteria = self.review()
+        self.assertEqual(result, 1)
+        evidence = json.loads(
+            (storage(self.repo, self.feature) / "evidence.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(evidence["visual_verification"]["status"], "failed")
+        self.assertIn(
+            "visual_verification_gate",
+            evidence["visual_verification"]["error"],
+        )
+        self.assertEqual(self.approve(criteria), 2)
+
+    def test_svg_assets_require_a_base_policy_and_cannot_be_skipped(self) -> None:
+        self.assertEqual(self.start(), 0)
+        (self.repo / "public").mkdir()
+        (self.repo / "public/logo.svg").write_text(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(self.commit_paths("public/logo.svg"), 0)
 
         result, criteria = self.review()
         self.assertEqual(result, 1)

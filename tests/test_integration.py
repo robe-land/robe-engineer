@@ -696,7 +696,7 @@ class IntegrationTest(unittest.TestCase):
         work_commit = git(self.repo, "rev-parse", "HEAD")
         result, output = self.call("resume")
         self.assertEqual(result, 2)
-        self.assertIn("working branch changed", output)
+        self.assertIn("Workspace changed after the latest checkpoint", output)
         self.assertEqual(git(self.repo, "branch", "--show-current"), working_branch)
         self.assertEqual(git(self.repo, "rev-parse", "HEAD"), work_commit)
         self.assertEqual((self.repo / "later.txt").read_text(encoding="utf-8"), "keep this work\n")
