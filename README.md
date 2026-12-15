@@ -201,6 +201,46 @@ The entry point compiles the Python sources and runs the unit suite. The
 lifecycle readiness gate invokes it; verification alone does not record
 approval or authorize integration.
 
+### Product visual verification
+
+Product repositories may configure `visual_verification_gate` in
+`.github/lifecycle.json`. Its policy must already exist on the configured base
+branch before UI work starts. A readiness review automatically runs its single
+structured-result command when a changed path matches `ui_paths`; common UI
+file types and directories also cause review to fail if no base policy covers
+them. This is a readiness control, not a separate command an agent can elect to
+skip.
+
+The product owns its Storybook stories and components, application routes,
+fixtures, design tokens, fonts, Playwright tests, and versioned screenshot
+baselines. The shared lifecycle validates the product's report and evidence; it
+does not implement screenshot comparison. Use Playwright Test's screenshot
+assertions (for example, `toHaveScreenshot`) rather than a custom comparator.
+Configure exact browser/version, viewport, locale, timezone, color scheme,
+device scale, reduced motion, fixture set, and font files. Fingerprint the
+Playwright configuration and all fixture/font inputs in `configuration_paths`.
+Declare required scenarios with route, identity, business state, and their
+baseline path. The JSON result must bind those scenarios to the candidate,
+baseline manifest, configuration fingerprint, screenshot comparison, and
+assertions for clipping, overflow, and required-element visibility.
+
+The baseline manifest uses schema 1 with a version and a map of repository-
+relative baseline paths to SHA-256 checksums. UI candidates compare only with
+the manifest and image files already present on the configured base commit;
+they cannot update baselines in the same candidate. A baseline-only candidate
+must version and checksum its baseline changes, pass the existing readiness
+checks, and receive the normal explicit owner approval. That approval binds
+the candidate and manifest hash; subsequent visual evidence identifies the
+accepted base commit and exact manifest hash. This prevents regenerating a
+baseline inside a failing UI candidate from converting it into a pass.
+
+The lifecycle does not automatically invoke every transition: callers still
+invoke checkpoint, commit, review, architectural review, approval, and
+integration operations. Once `review` is invoked, applicable visual checks
+run automatically, and approval/integration validate the candidate-bound
+result. Integration continues to orchestrate its existing post-approval
+checks.
+
 ### Opt-in repository metadata
 
 Repositories may opt in to deterministic badge metadata with
@@ -271,10 +311,11 @@ It never stashes or switches directories to bypass a dirty checkout or
 unrelated branch.
 
 `continue --repo . --feature <branch>` resumes work on the existing current
-feature branch, including with uncommitted changes. It reports the worktree
-changes without staging or modifying them, and returns the latest saved
-implementation checkpoint when one exists. Establish that changes belong to
-the active feature before editing or committing; if ownership is uncertain,
+feature branch, including when it tracks a remote and has uncommitted changes.
+It reports the worktree changes without staging or modifying them, returns the
+latest saved implementation checkpoint, and reports whether its path ownership
+still covers the audited workspace. Establish that changes belong to the
+active feature before editing or committing; if ownership is uncertain,
 preserve the changes and ask only about that ambiguity. Use scoped commits and
 do not include unrelated paths. The CLI refuses a pre-populated index.
 
@@ -285,20 +326,46 @@ eng-lifecycle checkpoint --repo . --feature <branch> \
   --completed "Implemented the input validation" \
   --remaining "Add coverage for malformed input" \
   --blocker "Waiting for the fixture update" \
+  --path-disposition '{"worktree":"/path/to/repository","path":"src/module.py","task":"robe-land/robe-engineer#48","disposition":"include","reason":"Part of this implementation increment"}' \
   --next-action "Add the malformed-input test"
 ```
 
 Repeat `--completed`, `--remaining`, and `--blocker` for additional entries;
-omit `--blocker` when there are no known blockers. Each call creates a
-uniquely identified record under that feature's lifecycle metadata and
-preserves earlier checkpoints. The record includes its timestamp, Git HEAD,
-working-tree state, and changed paths. `continue` presents that recorded Git
-state separately from the current Git state and reports whether they match.
-Checkpoints do not stage or modify source files, capture file contents, or
-confer readiness, acceptance, or approval. Readiness review still requires a
-clean committed candidate, so unresolved unrelated work must be kept out of
-the candidate without stashing or resetting it. `resume` remains exclusively
-for recovering an interrupted post-approval integration.
+omit `--blocker` when there are no known blockers. Supply one `--path-disposition`
+per changed path, with an absolute worktree path, repository-relative path,
+task owner, a disposition of `include`, `preserve`, or `defer`, and a reason.
+Predeclare paths produced by deterministic commit preparation when they do not
+exist yet; they are still subject to the same ownership and disposition checks.
+Committed paths on the feature branch must be `include`. The command refreshes
+the read-only workspace audit over the roots registered by the latest
+`workspace-audit` snapshot, and reuses matching dispositions from the previous
+checkpoint. The first checkpoint requires a complete audit scope registered
+with `workspace-audit`; this avoids silently treating the current repository as
+the whole workspace. Register additional active roots with that command before
+the next checkpoint. It refuses to save a handoff if the audit is incomplete or
+any changed path lacks an explicit disposition.
+
+Each checkpoint creates a uniquely identified record under that feature's
+lifecycle metadata and preserves earlier checkpoints. The record includes its
+timestamp, Git HEAD, working-tree state, workspace audit reference, and
+per-path task ownership and disposition. `continue` presents the recorded Git
+state separately from the current Git state and reports whether the path
+ownership still covers the audited workspace. `commit`, `review`,
+`architecture-review`, `approve`, `status`, and `integrate` refresh the audit
+and reject missing, stale, or invalid handoffs before proceeding. `resume`
+applies the same checks while the original feature branch is active. During
+post-integration recovery from the base or generated working branch, it
+requires a complete audit and valid source checkpoint; recovery verifies
+branch identity and refuses to switch over changed work. The commit command
+also rejects staged paths not assigned `include` for the task.
+
+These operations write structured execution events with outcome and elapsed
+time under `.git/engineering-lifecycle-events/`. Checkpoints and
+audits do not stage or modify source files, capture file contents, or confer
+readiness, acceptance, or approval. Readiness review still requires a clean
+committed candidate, so unresolved unrelated work must be kept out of the
+candidate without stashing or resetting it. `resume` remains exclusively for
+recovering an interrupted post-approval integration.
 
 The repository's `.github/lifecycle.json` defines commands as shell-like
 strings or argument arrays, executed directly without a shell. Readiness
@@ -368,6 +435,29 @@ GitHub. It does not infer which issues missing from the Project should have
 cards; missing-card coverage is reported as unassessed without an explicit
 issue-eligibility scope. Partial GraphQL responses and incomplete pagination
 are errors, not successful partial snapshots.
+
+Collect a read-only inventory of all linked worktrees for one or more
+repositories and persist the JSON evidence under the coordinator repository's
+Git metadata:
+
+```sh
+eng-lifecycle workspace-audit --repo . \
+  --workspace /path/to/repository-a \
+  --workspace /path/to/repository-b
+```
+
+The inventory records branch and commit identity, locally known upstream and
+ahead/behind counts, and staged, unstaged, untracked, and conflicted paths. It
+does not fetch remotes, switch branches, modify source files, synchronize,
+clean, or retire worktrees. Upstream counts use the tracking refs currently
+available locally; fetch and synchronization remain separate, explicitly
+authorized operations. An inaccessible worktree or a detected HEAD change
+makes the snapshot incomplete and returns a nonzero exit status. The command
+does not infer task ownership or dispositions for changed paths. Collection
+is sequential and does not lock worktrees; `complete` means every registered
+worktree was readable and its HEAD remained stable during enumeration, not
+that concurrent file edits are impossible or that the snapshot is atomic.
+Rerun the audit immediately before a handoff when that boundary matters.
 
 Receipts also include before-and-after SHA-256 content fingerprints. By
 default, the fingerprint scope is all tracked files and nonignored untracked

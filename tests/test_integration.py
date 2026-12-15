@@ -17,7 +17,9 @@ from unittest.mock import patch
 from eng_lifecycle.cli import main
 from eng_lifecycle.config import LifecycleError
 from eng_lifecycle.gitops import git_dir, run_git
+from eng_lifecycle.handoff import required_handoff_paths
 from eng_lifecycle.integration import integration_lock, required_checks
+from eng_lifecycle.workspace import workspace_audit
 
 
 def git(repo: Path, *args: str) -> str:
@@ -197,6 +199,7 @@ class IntegrationTest(unittest.TestCase):
         ]
         git(self.repo, "switch", "-c", "feature/example")
         (self.repo / "feature.txt").write_text("feature\n", encoding="utf-8")
+        self.checkpoint()
         self.assertEqual(main([
             "commit", "--repo", str(self.repo), "--message", "Feature", "--path", "feature.txt"
         ]), 0)
@@ -233,6 +236,34 @@ class IntegrationTest(unittest.TestCase):
         )
         self.assertEqual(main(["approve", *self.args, "--message", "APPROVED"]), 0)
 
+    def checkpoint(self) -> None:
+        audit = workspace_audit(self.repo, [self.repo])
+        required, _ = required_handoff_paths(self.repo, "develop", audit)
+        args = [
+            "checkpoint",
+            "--repo",
+            str(self.repo),
+            "--feature",
+            "example",
+            "--next-action",
+            "Continue integration test",
+        ]
+        for item in required:
+            args.extend(
+                [
+                    "--path-disposition",
+                    json.dumps(
+                        {
+                            **item,
+                            "task": "integration-test",
+                            "disposition": "include",
+                            "reason": "Owned by the integration test fixture",
+                        }
+                    ),
+                ]
+            )
+        self.assertEqual(main(args), 0)
+
     def update_policy(self, **changes: object) -> None:
         path = self.repo / ".github" / "lifecycle.json"
         config = json.loads(path.read_text(encoding="utf-8"))
@@ -253,6 +284,7 @@ class IntegrationTest(unittest.TestCase):
         path.write_text(json.dumps(config), encoding="utf-8")
         git(self.repo, "add", ".github/lifecycle.json")
         git(self.repo, "commit", "-m", "Update integration policy")
+        self.checkpoint()
         self.assertEqual(main(["review", *self.args]), 0)
         self.candidate = git(self.repo, "rev-parse", "HEAD")
 
@@ -318,6 +350,21 @@ class IntegrationTest(unittest.TestCase):
         self.assertEqual(self.working_branch(output), working_branch)
         self.assertEqual(self.fake.created, 1)
         self.assertEqual(self.fake.merged, 1)
+
+    def test_integration_rejects_workspace_change_after_checkpoint(self) -> None:
+        self.approve()
+        (self.repo / "unassigned-local.txt").write_text(
+            "must be assigned before integration\n",
+            encoding="utf-8",
+        )
+
+        result, output = self.call()
+
+        self.assertEqual(result, 2)
+        self.assertIn("Workspace changed after the latest checkpoint", output)
+        self.assertEqual(self.fake.created, 0)
+        self.assertEqual(self.fake.merged, 0)
+        self.assertEqual(self.remote_feature(), "")
 
     def test_exact_readiness_context_reuses_success_and_records_reason(self) -> None:
         marker = self.base / "readiness-runs.txt"
@@ -649,7 +696,7 @@ class IntegrationTest(unittest.TestCase):
         work_commit = git(self.repo, "rev-parse", "HEAD")
         result, output = self.call("resume")
         self.assertEqual(result, 2)
-        self.assertIn("working branch changed", output)
+        self.assertIn("Workspace changed after the latest checkpoint", output)
         self.assertEqual(git(self.repo, "branch", "--show-current"), working_branch)
         self.assertEqual(git(self.repo, "rev-parse", "HEAD"), work_commit)
         self.assertEqual((self.repo / "later.txt").read_text(encoding="utf-8"), "keep this work\n")

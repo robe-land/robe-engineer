@@ -79,6 +79,189 @@ class LifecycleConfig:
         )
 
     @property
+    def visual_verification_gate(self) -> dict[str, Any] | None:
+        gate = self.raw.get("visual_verification_gate")
+        if gate is None:
+            return None
+        required = {
+            "ui_paths",
+            "baseline_paths",
+            "baseline_manifest",
+            "configuration_paths",
+            "environment",
+            "required_scenarios",
+            "commands",
+        }
+        if not isinstance(gate, dict) or set(gate) != required:
+            raise LifecycleError(
+                "visual_verification_gate must contain exactly "
+                + ", ".join(sorted(required))
+            )
+        ui_paths = _validated_repository_paths(
+            gate["ui_paths"], "visual_verification_gate.ui_paths"
+        )
+        baseline_paths = _validated_repository_paths(
+            gate["baseline_paths"], "visual_verification_gate.baseline_paths"
+        )
+        configuration_paths = _validated_repository_paths(
+            gate["configuration_paths"],
+            "visual_verification_gate.configuration_paths",
+        )
+        if not ui_paths or not baseline_paths or not configuration_paths:
+            raise LifecycleError(
+                "visual_verification_gate paths must not be empty"
+            )
+        if any(
+            ui == baseline
+            or ui.startswith(baseline + "/")
+            or baseline.startswith(ui + "/")
+            for ui in ui_paths
+            for baseline in baseline_paths
+        ):
+            raise LifecycleError(
+                "visual_verification_gate UI and baseline paths must be disjoint"
+            )
+        baseline_manifest = _validated_repository_paths(
+            [gate["baseline_manifest"]],
+            "visual_verification_gate.baseline_manifest",
+        )[0]
+        if not any(
+            baseline_manifest == path or baseline_manifest.startswith(path + "/")
+            for path in baseline_paths
+        ):
+            raise LifecycleError(
+                "visual_verification_gate.baseline_manifest must be inside "
+                "baseline_paths"
+            )
+
+        environment = gate["environment"]
+        environment_fields = {
+            "browser",
+            "browser_version",
+            "viewport",
+            "locale",
+            "timezone",
+            "color_scheme",
+            "device_scale_factor",
+            "reduced_motion",
+            "fixture_set",
+            "font_files",
+        }
+        if not isinstance(environment, dict) or set(environment) != environment_fields:
+            raise LifecycleError(
+                "visual_verification_gate.environment must define the stable "
+                "browser, viewport, locale, timezone, color scheme, device "
+                "scale, reduced motion, fixture set, and font files"
+            )
+        for field in (
+            "browser",
+            "browser_version",
+            "locale",
+            "timezone",
+            "color_scheme",
+            "reduced_motion",
+        ):
+            value = environment[field]
+            if not isinstance(value, str) or not value.strip():
+                raise LifecycleError(
+                    f"visual_verification_gate.environment.{field} "
+                    "must be a non-empty string"
+                )
+        viewport = environment["viewport"]
+        if (
+            not isinstance(viewport, dict)
+            or set(viewport) != {"width", "height"}
+            or type(viewport["width"]) is not int
+            or type(viewport["height"]) is not int
+            or viewport["width"] < 1
+            or viewport["height"] < 1
+        ):
+            raise LifecycleError(
+                "visual_verification_gate.environment.viewport must contain "
+                "positive integer width and height"
+            )
+        scale = environment["device_scale_factor"]
+        if type(scale) not in (int, float) or scale <= 0:
+            raise LifecycleError(
+                "visual_verification_gate.environment.device_scale_factor "
+                "must be positive"
+            )
+        fixture_set = _validated_repository_paths(
+            [environment["fixture_set"]],
+            "visual_verification_gate.environment.fixture_set",
+        )[0]
+        font_files = _validated_repository_paths(
+            environment["font_files"],
+            "visual_verification_gate.environment.font_files",
+        )
+        if not font_files:
+            raise LifecycleError(
+                "visual_verification_gate.environment.font_files must not be empty"
+            )
+        for path in [fixture_set, *font_files]:
+            if not any(
+                path == configured or path.startswith(configured + "/")
+                for configured in configuration_paths
+            ):
+                raise LifecycleError(
+                    f"visual configuration paths must fingerprint {path}"
+                )
+
+        scenarios = gate["required_scenarios"]
+        if not isinstance(scenarios, list) or not scenarios:
+            raise LifecycleError(
+                "visual_verification_gate.required_scenarios must not be empty"
+            )
+        scenario_ids: set[str] = set()
+        normalized_scenarios = []
+        for scenario in scenarios:
+            fields = {"id", "route", "identity", "business_state", "baseline_path"}
+            if not isinstance(scenario, dict) or set(scenario) != fields:
+                raise LifecycleError(
+                    "Each visual required scenario must define id, route, identity, "
+                    "business_state, and baseline_path"
+                )
+            for field in ("id", "route", "identity", "business_state"):
+                value = scenario[field]
+                if not isinstance(value, str) or not value.strip():
+                    raise LifecycleError(
+                        f"Visual scenario {field} must be a non-empty string"
+                    )
+            if not scenario["route"].startswith("/"):
+                raise LifecycleError("Visual scenario routes must be application paths")
+            if scenario["id"] in scenario_ids:
+                raise LifecycleError("Visual scenario ids must be unique")
+            scenario_ids.add(scenario["id"])
+            baseline_path = _validated_repository_paths(
+                [scenario["baseline_path"]],
+                "visual_verification_gate.required_scenarios.baseline_path",
+            )[0]
+            if not any(
+                baseline_path == path or baseline_path.startswith(path + "/")
+                for path in baseline_paths
+            ):
+                raise LifecycleError(
+                    "Visual scenario baselines must be inside baseline_paths"
+                )
+            normalized_scenarios.append({**scenario, "baseline_path": baseline_path})
+
+        commands = self.gate_commands("visual_verification_gate")
+        if len(commands) != 1 or commands[0].authorization is not None:
+            raise LifecycleError(
+                "visual_verification_gate requires exactly one non-authorized "
+                "command that emits its structured result as JSON"
+            )
+        return {
+            "ui_paths": ui_paths,
+            "baseline_paths": baseline_paths,
+            "baseline_manifest": baseline_manifest,
+            "configuration_paths": configuration_paths,
+            "environment": environment,
+            "required_scenarios": normalized_scenarios,
+            "command": commands[0].argv,
+        }
+
+    @property
     def readiness_reuse_context(self) -> dict[str, Any] | None:
         gate = self.raw.get("readiness_gate")
         context = gate.get("reuse_context") if isinstance(gate, dict) else None
@@ -324,4 +507,6 @@ def load_config(root: Path) -> LifecycleConfig:
     if "focused_verification_gate" in raw:
         config.gate_commands("focused_verification_gate")
         config.focused_fingerprint_ignored_inputs
+    if "visual_verification_gate" in raw:
+        config.visual_verification_gate
     return config

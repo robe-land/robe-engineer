@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 import uuid
+from uuid import uuid4
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Sequence
@@ -21,6 +22,16 @@ from .evidence import (
     sha256_bytes,
     sha256_json,
     write_json,
+)
+from .handoff import (
+    audit_workspaces,
+    merge_path_dispositions,
+    parse_path_dispositions,
+    required_handoff_paths,
+    validate_commit_scope,
+    validate_handoff,
+    validate_staged_paths,
+    validate_stored_dispositions,
 )
 from .gitops import (
     GitError,
@@ -35,6 +46,8 @@ from .gitops import (
     run_git,
 )
 from .metadata import prepare_index
+from .workspace import workspace_audit
+from .visual import run_visual_verification, validate_visual_evidence
 
 
 def branch_name(feature: str, prefix: str) -> str:
@@ -623,6 +636,21 @@ def validate_checkpoint_record(
         or not record["recommended_next_action"].strip()
     ):
         raise LifecycleError("Checkpoint recommended next action is malformed")
+    if "path_dispositions" in record:
+        validate_stored_dispositions(record["path_dispositions"])
+        audit_id = record.get("workspace_audit_id")
+        audit_hash = record.get("workspace_audit_sha256")
+        handoff_hash = record.get("path_dispositions_sha256")
+        if (
+            not isinstance(audit_id, str)
+            or not re.fullmatch(r"[0-9a-f]{32}", audit_id)
+            or not isinstance(audit_hash, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", audit_hash)
+            or not isinstance(handoff_hash, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", handoff_hash)
+            or handoff_hash != sha256_json(record["path_dispositions"])
+        ):
+            raise LifecycleError("Checkpoint workspace handoff reference is malformed")
 
 
 def latest_checkpoint(root: Path, branch: str) -> dict[str, object] | None:
@@ -646,6 +674,18 @@ def latest_checkpoint(root: Path, branch: str) -> dict[str, object] | None:
             str(record["checkpoint_id"]),
         ),
     )
+
+
+def validate_current_handoff(
+    root: Path, config: LifecycleConfig, branch: str
+) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
+    audit = audit_workspaces(root)
+    required, feature_paths = required_handoff_paths(root, config.base, audit)
+    checkpoint = latest_checkpoint(root, branch)
+    handoff = validate_handoff(required, feature_paths, checkpoint)
+    if checkpoint is None:
+        raise LifecycleError("Lifecycle handoff checkpoint is missing")
+    return audit, checkpoint, handoff
 
 
 def cmd_start(args: argparse.Namespace) -> int:
@@ -710,6 +750,27 @@ def cmd_continue(args: argparse.Namespace) -> int:
         )
     current_state = working_tree_state(root)
     checkpoint = latest_checkpoint(root, branch)
+    ownership_verified = False
+    workspace_summary: dict[str, object] = {
+        "complete": False,
+        "error": "No workspace handoff has been verified",
+    }
+    if checkpoint is not None:
+        try:
+            audit = audit_workspaces(root)
+            required, feature_paths = required_handoff_paths(
+                root, config.base, audit
+            )
+            handoff = validate_handoff(required, feature_paths, checkpoint)
+            ownership_verified = True
+            workspace_summary = {
+                "audit_id": audit["audit_id"],
+                "complete": audit["complete"],
+                "duration_seconds": audit["duration_seconds"],
+                "path_disposition_count": handoff["path_disposition_count"],
+            }
+        except LifecycleError as error:
+            workspace_summary = {"complete": False, "error": str(error)}
     if checkpoint is not None:
         checkpoint = {
             **checkpoint,
@@ -726,7 +787,8 @@ def cmd_continue(args: argparse.Namespace) -> int:
                 "base": config.base,
                 "worktree_clean": current_state["worktree_clean"],
                 "changes": current_state["changes"],
-                "ownership_verified": False,
+                "ownership_verified": ownership_verified,
+                "workspace_audit": workspace_summary,
                 "latest_checkpoint": checkpoint,
             }
         )
@@ -756,6 +818,17 @@ def cmd_checkpoint(args: argparse.Namespace) -> int:
             raise LifecycleError(f"Checkpoint {field} entries may not be empty")
         work_items[field] = values
 
+    audit = audit_workspaces(root)
+    required, feature_paths = required_handoff_paths(root, config.base, audit)
+    previous = latest_checkpoint(root, branch)
+    supplied = parse_path_dispositions(args.path_disposition)
+    dispositions = merge_path_dispositions(
+        required,
+        previous.get("path_dispositions") if previous is not None else None,
+        supplied,
+        feature_paths,
+    )
+
     checkpoint_id = uuid.uuid4().hex
     record = {
         "schema": 1,
@@ -768,6 +841,11 @@ def cmd_checkpoint(args: argparse.Namespace) -> int:
         "remaining_work": work_items["remaining"],
         "known_blockers": work_items["blocker"],
         "recommended_next_action": next_action,
+        "workspace_audit_id": audit["audit_id"],
+        "workspace_audit_sha256": audit["evidence_sha256"],
+        "workspace_audit_duration_seconds": audit["duration_seconds"],
+        "path_dispositions": dispositions,
+        "path_dispositions_sha256": sha256_json(dispositions),
     }
     path = storage(root, branch) / "checkpoints" / f"{checkpoint_id}.json"
     record_hash = write_json(path, record)
@@ -932,6 +1010,10 @@ def cmd_commit(args: argparse.Namespace) -> int:
         )
     if not args.paths:
         raise LifecycleError("At least one --path is required")
+    _, checkpoint, handoff = validate_current_handoff(root, config, branch)
+    dispositions = validate_stored_dispositions(
+        checkpoint["path_dispositions"]
+    )
     checks = config.gate_commands("commit_gate")
     for check in checks:
         if check.authorization and check.authorization not in args.authorize:
@@ -940,6 +1022,7 @@ def cmd_commit(args: argparse.Namespace) -> int:
     existing = run_git(root, ["diff", "--cached", "--quiet"], check=False)
     if existing.returncode != 0:
         raise LifecycleError("Refusing scoped commit with existing staged changes")
+    validate_commit_scope(root, args.paths, dispositions)
     run_git(root, ["add", "--", *args.paths], check=True)
     prepare_index(root)
     staged = run_git(root, ["diff", "--cached", "--quiet"], check=False)
@@ -947,6 +1030,7 @@ def cmd_commit(args: argparse.Namespace) -> int:
         raise LifecycleError("No staged changes to commit")
     if staged.returncode != 1:
         raise LifecycleError("Unable to inspect staged changes")
+    validate_staged_paths(root, dispositions)
 
     gate_results = []
     staged_tree = run_git(root, ["write-tree"]).stdout.strip()
@@ -979,6 +1063,7 @@ def cmd_commit(args: argparse.Namespace) -> int:
         "candidate_tree": candidate_tree(root),
         "quality_policy_sha256": sha256_bytes(config.policy_bytes()),
         "commit_gate": gate_results,
+        "handoff": handoff,
     }
     record_hash = write_json(storage(root, branch) / "commit.json", record)
     print(
@@ -1085,6 +1170,13 @@ def validate_evidence(
             or result["duration_seconds"] < 0
         ):
             raise LifecycleError("Readiness evidence contains a failed or skipped check")
+    validate_visual_evidence(
+        config.root,
+        config,
+        str(expected["candidate_commit"]),
+        str(expected["candidate_tree"]),
+        evidence.get("visual_verification"),
+    )
     return review
 
 
@@ -1149,6 +1241,7 @@ def cmd_review(args: argparse.Namespace) -> int:
     branch = feature_branch(root, config.feature_prefix, args.feature)
     ensure_no_git_operation(root)
     ensure_clean(root)
+    _, _, handoff = validate_current_handoff(root, config, branch)
     candidate = head_commit(root)
     tree = candidate_tree(root)
     criteria, criteria_hash = read_criteria(args)
@@ -1172,7 +1265,10 @@ def cmd_review(args: argparse.Namespace) -> int:
             result["authorization"] = check.authorization
             result["authorized"] = True
         results.append(result)
+    visual_result = run_visual_verification(root, config, candidate, tree)
     failed = [result for result in results if result["exit_code"] != 0]
+    if visual_result["status"] == "failed":
+        failed.append({"gate": "visual_verification_gate"})
     ensure_no_git_operation(root)
     ensure_clean(root)
     reuse_context_after = readiness_reuse_context(root, config)
@@ -1205,7 +1301,9 @@ def cmd_review(args: argparse.Namespace) -> int:
         "acceptance_criteria": criteria,
         "quality_policy_sha256": policy_hash,
         "commands": results,
+        "visual_verification": visual_result,
         "readiness_reuse_context": recorded_reuse_context,
+        "handoff": handoff,
         "passed": not failed,
         "failed_count": len(failed),
     }
@@ -1222,6 +1320,7 @@ def cmd_review(args: argparse.Namespace) -> int:
         "quality_policy_sha256": policy_hash,
         "ready": not failed,
         "evidence_sha256": evidence_hash,
+        "handoff": handoff,
     }
     review_hash = write_json(directory / "review.json", review)
     print(
@@ -1233,6 +1332,8 @@ def cmd_review(args: argparse.Namespace) -> int:
                 "ready": not failed,
                 "failed_count": len(failed),
                 "quality_policy_sha256": policy_hash,
+                "visual_verification_status": visual_result["status"],
+                "visual_verification_error": visual_result.get("error"),
                 "acceptance_criteria_sha256": criteria_hash,
                 "review_packet_sha256": review_hash,
                 "evidence_sha256": evidence_hash,
@@ -1248,6 +1349,7 @@ def cmd_architecture_review(args: argparse.Namespace) -> int:
     branch = feature_branch(root, config.feature_prefix, args.feature)
     ensure_no_git_operation(root)
     ensure_clean(root)
+    _, _, handoff = validate_current_handoff(root, config, branch)
     candidate = head_commit(root)
     tree = candidate_tree(root)
     criteria, criteria_hash = read_criteria(args)
@@ -1278,6 +1380,7 @@ def cmd_architecture_review(args: argparse.Namespace) -> int:
         "reviewed_at": datetime.now(timezone.utc).isoformat(),
         "evidence": evidence,
         "evidence_sha256": sha256_bytes(evidence.encode("utf-8")),
+        "handoff": handoff,
     }
     review_hash = write_json(directory / "architecture-review.json", record)
     print(
@@ -1370,6 +1473,41 @@ def validate_approval_record(record: dict[str, object]) -> None:
             raise LifecycleError(
                 f"Invalid approval record; malformed {field}"
             )
+    if "handoff" in record:
+        handoff = record["handoff"]
+        if (
+            not isinstance(handoff, dict)
+            or not isinstance(handoff.get("checkpoint_id"), str)
+            or not re.fullmatch(r"[0-9a-f]{32}", handoff["checkpoint_id"])
+            or not isinstance(handoff.get("workspace_audit_id"), str)
+            or not re.fullmatch(r"[0-9a-f]{32}", handoff["workspace_audit_id"])
+            or type(handoff.get("path_disposition_count")) is not int
+            or handoff["path_disposition_count"] < 0
+        ):
+            raise LifecycleError("Invalid approval record; workspace handoff is malformed")
+    if "visual_baseline_update" in record:
+        update = record["visual_baseline_update"]
+        if (
+            not isinstance(update, dict)
+            or set(update)
+            != {
+                "candidate_commit",
+                "version",
+                "manifest_sha256",
+                "evidence_sha256",
+            }
+            or update.get("candidate_commit") != record["candidate_commit"]
+            or not isinstance(update.get("version"), str)
+            or not update["version"].strip()
+            or any(
+                not isinstance(update.get(field), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", update[field])
+                for field in ("manifest_sha256", "evidence_sha256")
+            )
+        ):
+            raise LifecycleError(
+                "Invalid approval record; visual baseline update is malformed"
+            )
 
 
 def cmd_approve(args: argparse.Namespace) -> int:
@@ -1397,6 +1535,7 @@ def cmd_approve(args: argparse.Namespace) -> int:
     validate_evidence(config, directory, expected)
     validate_architecture_review(directory, expected)
     ensure_clean(root)
+    _, _, handoff = validate_current_handoff(root, config, branch)
 
     review_bytes = (directory / "review.json").read_bytes()
     evidence_bytes = (directory / "evidence.json").read_bytes()
@@ -1421,7 +1560,20 @@ def cmd_approve(args: argparse.Namespace) -> int:
         "architectural_review_sha256": sha256_bytes(
             architecture_review_bytes
         ),
+        "handoff": handoff,
     }
+    evidence = read_json(directory / "evidence.json")
+    visual = evidence.get("visual_verification")
+    if isinstance(visual, dict) and visual.get("status") == "baseline_update":
+        baseline = visual.get("baseline")
+        if not isinstance(baseline, dict):
+            raise LifecycleError("Baseline update evidence is malformed")
+        record["visual_baseline_update"] = {
+            "candidate_commit": candidate,
+            "version": baseline.get("version"),
+            "manifest_sha256": baseline.get("manifest_sha256"),
+            "evidence_sha256": sha256_bytes(evidence_bytes),
+        }
     approval_hash = write_json(directory / "approval.json", record)
     print(
         json_text(
@@ -1478,6 +1630,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         for key, value in expected.items():
             if record.get(key) != value:
                 raise LifecycleError(f"Approval does not match current {key}")
+        validate_current_handoff(root, config, branch)
         if dirty:
             raise LifecycleError("worktree is dirty")
         validate_evidence(config, directory, {**expected, "acceptance_criteria": criteria})
@@ -1510,6 +1663,21 @@ def cmd_status(args: argparse.Namespace) -> int:
 def cmd_integrate(args: argparse.Namespace) -> int:
     from .integration import integrate
 
+    root = repository_root(Path(args.repo))
+    config = load_config(root)
+    branch = branch_name(args.feature, config.feature_prefix)
+    ensure_no_git_operation(root)
+    if args.command == "resume" and current_branch(root) != branch:
+        audit = audit_workspaces(root)
+        required, feature_paths = required_handoff_paths(root, config.base, audit)
+        validate_handoff(
+            required,
+            feature_paths,
+            latest_checkpoint(root, branch),
+        )
+    else:
+        branch = feature_branch(root, config.feature_prefix, args.feature)
+        validate_current_handoff(root, config, branch)
     return integrate(args)
 
 
@@ -1520,6 +1688,14 @@ def cmd_project_reconcile(args: argparse.Namespace) -> int:
     result = project_reconciliation(root, args.owner, args.number)
     print(json_text(result))
     return 0
+
+
+def cmd_workspace_audit(args: argparse.Namespace) -> int:
+    result = workspace_audit(
+        Path(args.repo), [Path(path) for path in args.workspaces]
+    )
+    print(json_text(result))
+    return 0 if result["complete"] else 1
 
 
 def cmd_verify_protection(args: argparse.Namespace) -> int:
@@ -1584,6 +1760,15 @@ def build_parser() -> argparse.ArgumentParser:
     checkpoint.add_argument("--completed", action="append", default=[])
     checkpoint.add_argument("--remaining", action="append", default=[])
     checkpoint.add_argument("--blocker", action="append", default=[])
+    checkpoint.add_argument(
+        "--path-disposition",
+        action="append",
+        default=[],
+        help=(
+            "JSON object with worktree, path, task, disposition, and reason; "
+            "repeat once per changed or planned output path"
+        ),
+    )
     checkpoint.add_argument("--next-action", required=True)
     checkpoint.set_defaults(handler=cmd_checkpoint)
 
@@ -1605,6 +1790,16 @@ def build_parser() -> argparse.ArgumentParser:
     project_reconcile.add_argument("--owner", required=True)
     project_reconcile.add_argument("--number", type=int, required=True)
     project_reconcile.set_defaults(handler=cmd_project_reconcile)
+
+    workspace_audit_parser = sub.add_parser(
+        "workspace-audit",
+        help="Collect a read-only inventory of repositories and their Git worktrees",
+    )
+    workspace_audit_parser.add_argument("--repo", default=".")
+    workspace_audit_parser.add_argument(
+        "--workspace", dest="workspaces", action="append", required=True
+    )
+    workspace_audit_parser.set_defaults(handler=cmd_workspace_audit)
 
     architecture_review = sub.add_parser("architecture-review")
     architecture_review.add_argument("--repo", default=".")
@@ -1632,14 +1827,94 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+_INSTRUMENTED_COMMANDS = frozenset(
+    {
+        "continue",
+        "checkpoint",
+        "commit",
+        "review",
+        "architecture-review",
+        "approve",
+        "status",
+        "integrate",
+        "resume",
+        "workspace-audit",
+    }
+)
+
+
+def record_execution_event(
+    args: argparse.Namespace,
+    started_at: str,
+    started: float,
+    exit_code: int,
+    error: str | None,
+) -> None:
+    root = repository_root(Path(args.repo))
+    feature = getattr(args, "feature", None)
+    if not feature:
+        branch = run_git(
+            root,
+            ["symbolic-ref", "--short", "-q", "HEAD"],
+            check=False,
+        )
+        if branch.returncode == 0:
+            feature = branch.stdout.strip()
+        elif branch.returncode == 1:
+            feature = None
+        else:
+            raise LifecycleError("Unable to identify the branch for execution telemetry")
+    event_id = uuid4().hex
+    ended_at = datetime.now(timezone.utc).isoformat()
+    event = {
+        "schema": 1,
+        "event_id": event_id,
+        "command": args.command,
+        "repository": str(root),
+        "feature": feature,
+        "started_at": started_at,
+        "ended_at": ended_at,
+        "duration_seconds": round(time.monotonic() - started, 6),
+        "outcome": "succeeded" if exit_code == 0 else "failed",
+        "exit_code": exit_code,
+        "error": error,
+    }
+    write_json(
+        git_dir(root)
+        / "engineering-lifecycle-events"
+        / f"{event_id}.json",
+        event,
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    started_at = datetime.now(timezone.utc).isoformat()
+    started = time.monotonic()
+    error_message = None
     try:
-        return args.handler(args)
+        result = args.handler(args)
     except (LifecycleError, GitError, OSError, UnicodeError) as error:
-        print(f"ERROR: {error}", file=sys.stderr)
-        return 2
+        result = 2
+        error_message = str(error)
+
+    if args.command in _INSTRUMENTED_COMMANDS:
+        try:
+            record_execution_event(
+                args, started_at, started, result, error_message
+            )
+        except (LifecycleError, GitError, OSError, UnicodeError) as error:
+            print(
+                f"ERROR: Failed to record lifecycle execution event: {error}",
+                file=sys.stderr,
+            )
+            if error_message is not None:
+                print(f"ERROR: {error_message}", file=sys.stderr)
+            return 2
+    if error_message is not None:
+        print(f"ERROR: {error_message}", file=sys.stderr)
+    return result
 
 
 if __name__ == "__main__":

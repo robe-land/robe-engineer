@@ -13,18 +13,23 @@ do not require separate repositories or deployments.
 
 Use the existing working checkout for routine feature development. Do not
 create a linked Git worktree unless the developer explicitly requests one.
-Before implementation, run `eng-lifecycle start --repo .` from the repository
-root. The command does not take a feature name or scope; it reports the
-generated or reused branch.
+For a new feature, run `eng-lifecycle start --repo .` from the repository root.
+The command does not take a feature name or scope; it reports or allocates the
+generated branch.
 
-If the checkout is already on a clean, generated, local-only
-`feature/next-<uuid>` branch, continue on it. Otherwise, branch creation is
-allowed only from a clean checkout of the configured base: the command
-fast-forwards that base from `origin` and creates a collision-resistant,
-local-only branch automatically. If the checkout is dirty, on another branch,
-or the base cannot be safely synchronized, preserve all work and stop. Do not
-ask for a routine branch name or feature scope, stash or reset changes, or
-silently switch directories or create an alternative worktree.
+For an already active feature branch, use
+`eng-lifecycle continue --repo . --feature <branch>`, whether or not the branch
+tracks a remote. `continue` verifies that the requested feature is the current
+feature branch and does not create or switch branches. Do not treat `start`'s
+local-only allocation check as a restriction on continuing active work.
+
+`start` may reuse a clean, generated, local-only `feature/next-<uuid>` branch.
+Otherwise, new branch allocation is allowed only from a clean checkout of the
+configured base: the command fast-forwards that base from `origin` and creates
+a collision-resistant, local-only branch automatically. If a new feature
+cannot safely start from that base, preserve all work and stop. Do not ask for
+a routine branch name or feature scope, stash or reset changes, or silently
+switch directories or create an alternative worktree.
 
 For routine read-only Git inspection, use predictable individual commands
 such as `git status --short --branch` and `git --no-pager diff --stat`.
