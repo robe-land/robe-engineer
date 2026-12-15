@@ -11,6 +11,7 @@ from pathlib import Path
 from time import monotonic, sleep
 from typing import Iterator
 from urllib.parse import quote, urlsplit
+from uuid import uuid4
 
 from .approval import read_json
 from .cli import (
@@ -24,11 +25,18 @@ from .cli import (
     validate_evidence,
 )
 from .config import LifecycleConfig, LifecycleError, load_config
-from .evidence import feature_storage_dir, run_command, sha256_bytes, write_json
+from .evidence import (
+    feature_storage_dir,
+    run_command,
+    sha256_bytes,
+    sha256_json,
+    write_json,
+)
 from .gitops import (
     current_branch,
     ensure_clean,
     ensure_no_git_operation,
+    git_dir,
     head_commit,
     repository_root,
     run_git as shared_run_git,
@@ -1049,12 +1057,32 @@ def validate_review_opinions(
 
 
 def required_checks(pr: dict[str, object], names: list[str]) -> str:
+    if "statusCheckRollup" not in pr:
+        raise LifecycleError("Pull request CI state cannot be verified: statusCheckRollup is missing")
     checks = pr.get("statusCheckRollup")
     if checks is None:
         return "pending"
     if not isinstance(checks, list):
         raise LifecycleError("Invalid CI check response")
     found: dict[str, list[str]] = {name: [] for name in names}
+    failures: list[str] = []
+    pending_statuses = {
+        "QUEUED",
+        "IN_PROGRESS",
+        "PENDING",
+        "WAITING",
+        "REQUESTED",
+    }
+    failed_conclusions = {
+        "ACTION_REQUIRED",
+        "CANCELLED",
+        "FAILURE",
+        "NEUTRAL",
+        "SKIPPED",
+        "STALE",
+        "STARTUP_FAILURE",
+        "TIMED_OUT",
+    }
     for check in checks:
         if not isinstance(check, dict):
             raise LifecycleError("Invalid CI check")
@@ -1065,20 +1093,343 @@ def required_checks(pr: dict[str, object], names: list[str]) -> str:
             continue
         if "name" in check:
             status, conclusion = check.get("status"), check.get("conclusion")
-            if status != "COMPLETED":
-                found[name].append("pending" if status in ("QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED") else "failed")
+            if status in pending_statuses:
+                found[name].append("pending")
+            elif status == "COMPLETED":
+                if conclusion == "SUCCESS":
+                    found[name].append("passed")
+                elif conclusion in failed_conclusions:
+                    found[name].append("failed")
+                    failures.append(f"{name} concluded {conclusion}")
+                else:
+                    raise LifecycleError(
+                        f"Unknown CI check conclusion for required check {name!r}: "
+                        f"{conclusion!r}"
+                    )
             else:
-                found[name].append("passed" if conclusion == "SUCCESS" else "failed")
+                raise LifecycleError(
+                    f"Unknown CI check status for required check {name!r}: {status!r}"
+                )
         else:
             state = check.get("state")
-            found[name].append("passed" if state == "SUCCESS" else "pending" if state in ("PENDING", "EXPECTED") else "failed")
-    if any("failed" in states for states in found.values()):
-        raise LifecycleError("A required CI check failed or was skipped")
+            if state == "SUCCESS":
+                found[name].append("passed")
+            elif state in ("PENDING", "EXPECTED"):
+                found[name].append("pending")
+            elif state in ("FAILURE", "ERROR"):
+                found[name].append("failed")
+                failures.append(f"{name} has state {state}")
+            else:
+                raise LifecycleError(
+                    f"Unknown CI status for required check {name!r}: {state!r}"
+                )
+    if failures:
+        raise LifecycleError(
+            "A required CI check failed or was skipped: " + "; ".join(failures)
+        )
     if any(len(states) > 1 for states in found.values()):
         raise LifecycleError("Ambiguous duplicate required CI check")
     if any(not states or "pending" in states for states in found.values()):
         return "pending"
     return "passed"
+
+
+def _ci_check_identity(
+    check: dict[str, object], name: str, candidate: str
+) -> dict[str, object]:
+    check_id = check.get("databaseId")
+    if check_id is None:
+        check_id = check.get("id")
+    if check_id is not None and (
+        type(check_id) not in (int, str)
+        or (isinstance(check_id, str) and not check_id.strip())
+        or (type(check_id) is int and check_id < 1)
+    ):
+        raise LifecycleError(f"Invalid remote identity for required CI check {name!r}")
+
+    details_url = check.get("detailsUrl")
+    target_url = check.get("targetUrl")
+    for field, value in (("detailsUrl", details_url), ("targetUrl", target_url)):
+        if value is not None:
+            if not isinstance(value, str) or not value.strip():
+                raise LifecycleError(f"Invalid {field} for required CI check {name!r}")
+            parsed = urlsplit(value)
+            if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                raise LifecycleError(f"Invalid {field} for required CI check {name!r}")
+
+    workflow_name = check.get("workflowName")
+    if workflow_name is not None and (
+        not isinstance(workflow_name, str) or not workflow_name.strip()
+    ):
+        raise LifecycleError(f"Invalid workflow identity for required CI check {name!r}")
+    started_at = check.get("startedAt")
+    created_at = check.get("createdAt")
+    for field, value in (("startedAt", started_at), ("createdAt", created_at)):
+        if value is not None and (not isinstance(value, str) or not value.strip()):
+            raise LifecycleError(f"Invalid {field} for required CI check {name!r}")
+
+    remote_url = details_url or target_url
+    run_id = None
+    if isinstance(remote_url, str):
+        match = re.search(r"/actions/runs/([0-9]+)(?:/|$)", urlsplit(remote_url).path)
+        if match:
+            run_id = match.group(1)
+    if not any((check_id is not None, remote_url is not None, started_at, created_at)):
+        raise LifecycleError(
+            f"Required CI check {name!r} has no stable remote identity; "
+            "verify that GitHub exposes a check URL, run ID, or timestamp"
+        )
+
+    return {
+        "kind": "check_run" if "status" in check else "status_context",
+        "name": name,
+        "candidate_commit": candidate,
+        "check_id": check_id,
+        "workflow_name": workflow_name,
+        "run_id": run_id,
+        "details_url": details_url,
+        "target_url": target_url,
+        "started_at": started_at,
+        "created_at": created_at,
+    }
+
+
+def required_check_snapshot(
+    pr: dict[str, object], names: list[str], candidate: str
+) -> tuple[str, dict[str, dict[str, object]]]:
+    status = required_checks(pr, names)
+    checks = pr.get("statusCheckRollup")
+    identities: dict[str, dict[str, object]] = {}
+    if checks is None:
+        return status, identities
+    if not isinstance(checks, list):
+        raise LifecycleError("Invalid CI check response")
+    required = set(names)
+    for check in checks:
+        if not isinstance(check, dict):
+            raise LifecycleError("Invalid CI check")
+        name = check.get("name", check.get("context"))
+        if isinstance(name, str) and name in required:
+            identities[name] = _ci_check_identity(check, name, candidate)
+    return status, identities
+
+
+def integration_state_path(root: Path, branch: str) -> Path:
+    return storage(root, branch) / "integration-state.json"
+
+
+def save_integration_state(root: Path, branch: str, state: dict[str, object]) -> None:
+    state["updated_at"] = datetime.now(timezone.utc).isoformat()
+    write_json(integration_state_path(root, branch), state)
+
+
+def record_integration_event(
+    root: Path,
+    branch: str,
+    state: dict[str, object],
+    args: argparse.Namespace,
+    event_type: str,
+    details: dict[str, object] | None = None,
+) -> None:
+    identity = state.get("identity")
+    if not isinstance(identity, dict):
+        raise LifecycleError("Integration state has no candidate identity")
+    execution_id = getattr(args, "execution_id", None)
+    if not isinstance(execution_id, str) or not execution_id:
+        raise LifecycleError("Integration execution has no execution identity")
+    event_id = uuid4().hex
+    event = {
+        "schema": 1,
+        "event_id": event_id,
+        "execution_id": execution_id,
+        "integration_id": state.get("integration_id"),
+        "event_type": event_type,
+        "occurred_at": datetime.now(timezone.utc).isoformat(),
+        "repository": identity.get("repository"),
+        "branch": branch,
+        "candidate_commit": identity.get("candidate_commit"),
+        "candidate_tree": identity.get("candidate_tree"),
+        "pr_number": state.get("pr_number"),
+        "details": details or {},
+    }
+    path = (
+        storage(root, branch)
+        / "integration-events"
+        / str(state.get("integration_id"))
+        / f"{event_id}.json"
+    )
+    write_json(path, event)
+
+
+def start_or_resume_integration(
+    root: Path,
+    branch: str,
+    identity: dict[str, object],
+    args: argparse.Namespace,
+) -> dict[str, object]:
+    execution_id = getattr(args, "execution_id", None)
+    if not isinstance(execution_id, str) or not execution_id:
+        execution_id = uuid.uuid4().hex
+        args.execution_id = execution_id
+    integration_id = sha256_json(identity)[:32]
+    path = integration_state_path(root, branch)
+    prior: dict[str, object] | None = None
+    if path.exists():
+        prior = read_json(path)
+        if type(prior.get("schema")) is not int or prior.get("schema") != 1:
+            raise LifecycleError("Unsupported integration state schema")
+
+    same_candidate = (
+        prior is not None
+        and prior.get("integration_id") == integration_id
+        and prior.get("identity") == identity
+    )
+    if same_candidate:
+        assert prior is not None
+        if (
+            not isinstance(prior.get("operations"), dict)
+            or not isinstance(prior.get("ci_checks"), dict)
+            or not isinstance(prior.get("phase"), str)
+        ):
+            raise LifecycleError("Integration state is malformed")
+        state = prior
+        previous_execution = state.get("active_execution_id")
+        previous_phase = state.get("phase")
+        interrupted = False
+        if isinstance(previous_execution, str) and previous_execution != execution_id:
+            completion = (
+                git_dir(root)
+                / "engineering-lifecycle-events"
+                / f"{previous_execution}.json"
+            )
+            interrupted = not completion.exists()
+        state["active_execution_id"] = execution_id
+        save_integration_state(root, branch, state)
+        args.integration_id = integration_id
+        args.candidate_commit = identity["candidate_commit"]
+        if interrupted:
+            record_integration_event(
+                root,
+                branch,
+                state,
+                args,
+                "interruption_recovered",
+                {
+                    "previous_execution_id": previous_execution,
+                    "previous_phase": previous_phase,
+                    "completion_event_missing": True,
+                },
+            )
+        if isinstance(previous_execution, str) and previous_execution != execution_id:
+            record_integration_event(
+                root,
+                branch,
+                state,
+                args,
+                "integration_resumed" if args.command == "resume" else "integration_continued",
+                {
+                    "previous_execution_id": previous_execution,
+                    "previous_phase": previous_phase,
+                },
+            )
+        return state
+
+    state = {
+        "schema": 1,
+        "integration_id": integration_id,
+        "identity": identity,
+        "active_execution_id": execution_id,
+        "phase": "initialized",
+        "pr_number": None,
+        "pull_request": None,
+        "base_commit": None,
+        "ci_status": "unknown",
+        "ci_checks": {},
+        "operations": {
+            "final_verification": "not_started",
+            "push": "not_started",
+            "pr_creation": "not_started",
+            "merge": "not_started",
+            "cleanup": "not_started",
+        },
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    save_integration_state(root, branch, state)
+    args.integration_id = integration_id
+    args.candidate_commit = identity["candidate_commit"]
+    event_type = "integration_started" if prior is None else "integration_state_replaced"
+    details: dict[str, object] = {}
+    if prior is not None:
+        details = {
+            "previous_integration_id": prior.get("integration_id"),
+            "previous_candidate_commit": (
+                prior.get("identity", {}).get("candidate_commit")
+                if isinstance(prior.get("identity"), dict)
+                else None
+            ),
+            "reason": "candidate-or-configuration-identity-changed",
+        }
+    record_integration_event(root, branch, state, args, event_type, details)
+    return state
+
+
+def update_pull_request_state(
+    root: Path,
+    branch: str,
+    state: dict[str, object],
+    args: argparse.Namespace,
+    pr: dict[str, object],
+    number: int,
+) -> None:
+    previous_number = state.get("pr_number")
+    previous_pr = state.get("pull_request")
+    previous_head = (
+        previous_pr.get("head_commit") if isinstance(previous_pr, dict) else None
+    )
+    current_head = pr.get("headRefOid")
+    head_changed = (
+        isinstance(previous_head, str)
+        and isinstance(current_head, str)
+        and previous_head != current_head
+    )
+    if previous_number is not None and previous_number != number:
+        state["ci_checks"] = {}
+        state["ci_status"] = "unknown"
+        state["phase"] = "pull_request_identity_changed"
+    elif head_changed:
+        state["ci_checks"] = {}
+        state["ci_status"] = "unknown"
+        state["ci_result_execution_id"] = None
+        state["phase"] = "pull_request_head_changed"
+    state["pr_number"] = number
+    state["pull_request"] = {
+        "number": number,
+        "url": pr.get("url"),
+        "head_commit": pr.get("headRefOid"),
+        "base_commit": pr.get("baseRefOid"),
+    }
+    save_integration_state(root, branch, state)
+    if previous_number is not None and previous_number != number:
+        record_integration_event(
+            root,
+            branch,
+            state,
+            args,
+            "pull_request_identity_changed",
+            {"previous_pr_number": previous_number, "current_pr_number": number},
+        )
+    elif head_changed:
+        record_integration_event(
+            root,
+            branch,
+            state,
+            args,
+            "ci_evidence_invalidated",
+            {
+                "previous_head_commit": previous_head,
+                "current_head_commit": current_head,
+            },
+        )
 
 
 def final_checks(
@@ -1156,18 +1507,153 @@ def ensure_binding(
         raise LifecycleError("Approval binding changed during integration")
 
 
+def observe_required_ci(
+    root: Path,
+    branch: str,
+    state: dict[str, object],
+    args: argparse.Namespace,
+    pr: dict[str, object],
+    required: list[str],
+    candidate: str,
+) -> tuple[str, bool]:
+    try:
+        status, observed = required_check_snapshot(pr, required, candidate)
+    except LifecycleError as error:
+        state["phase"] = (
+            "ci_failed"
+            if "required CI check failed or was skipped" in str(error)
+            else "ci_state_unknown"
+        )
+        state["ci_status"] = "failed" if state["phase"] == "ci_failed" else "unknown"
+        save_integration_state(root, branch, state)
+        record_integration_event(
+            root,
+            branch,
+            state,
+            args,
+            "ci_check_failed" if state["phase"] == "ci_failed" else "ci_state_unverified",
+            {"error": str(error)},
+        )
+        raise
+
+    previous_checks = state.get("ci_checks")
+    if not isinstance(previous_checks, dict):
+        raise LifecycleError("Integration CI identity state is malformed")
+    current_checks = dict(previous_checks)
+    added: dict[str, dict[str, object]] = {}
+    changed: dict[str, dict[str, object]] = {}
+    for name, identity in observed.items():
+        previous = previous_checks.get(name)
+        if previous is None:
+            added[name] = identity
+        elif previous != identity:
+            if not isinstance(previous, dict):
+                raise LifecycleError(f"Stored CI identity for {name!r} is malformed")
+            changed[name] = {"previous": previous, "current": identity}
+        current_checks[name] = identity
+
+    previous_status = state.get("ci_status")
+    previous_ci_execution = state.get("ci_result_execution_id")
+    same_completed_evidence = (
+        status == "passed"
+        and previous_status == "passed"
+        and not changed
+        and all(previous_checks.get(name) == identity for name, identity in observed.items())
+        and all(name in observed for name in required)
+    )
+    reused = (
+        same_completed_evidence
+        and isinstance(previous_ci_execution, str)
+        and previous_ci_execution != getattr(args, "execution_id", None)
+    )
+    state["ci_checks"] = current_checks
+    state["ci_status"] = status
+    state["ci_result_execution_id"] = getattr(args, "execution_id", None)
+    state["phase"] = "ci_passed" if status == "passed" else "waiting_for_ci"
+    save_integration_state(root, branch, state)
+
+    if added:
+        record_integration_event(
+            root,
+            branch,
+            state,
+            args,
+            "ci_identity_observed",
+            {"checks": added},
+        )
+    if changed:
+        record_integration_event(
+            root,
+            branch,
+            state,
+            args,
+            "ci_identity_changed",
+            {"checks": changed, "previous_result_invalidated": True},
+        )
+    record_integration_event(
+        root,
+        branch,
+        state,
+        args,
+        "ci_result_reused" if reused else "ci_result_observed",
+        {
+            "status": status,
+            "checks": observed,
+            "previous_result_reused": reused,
+        },
+    )
+    return status, reused
+
+
 def ensure_ready(
     root: Path, repository: str, identity: tuple[str, str, str], number: int,
     branch: str, base: str, candidate: str, required: list[str], review_required: bool,
+    state: dict[str, object], args: argparse.Namespace,
 ) -> dict[str, object]:
     deadline = monotonic() + 600
+    state["phase"] = "waiting_for_ci"
+    save_integration_state(root, branch, state)
+    record_integration_event(
+        root,
+        branch,
+        state,
+        args,
+        "ci_wait_started",
+        {
+            "repository": repository,
+            "pr_number": number,
+            "candidate_commit": candidate,
+            "checks": state.get("ci_checks"),
+        },
+    )
     while True:
         pr = pull_request(root, repository, number)
         if validate_pr(pr, branch, base, candidate) != number:
             raise LifecycleError("Pull request identity changed during integration")
-        validate_review_policy(pr, review_required)
-        state = required_checks(pr, required)
-        if state == "passed":
+        try:
+            validate_review_policy(pr, review_required)
+        except LifecycleError as error:
+            record_integration_event(
+                root, branch, state, args, "review_gate_failed", {"error": str(error)}
+            )
+            raise
+        record_integration_event(
+            root,
+            branch,
+            state,
+            args,
+            "review_policy_checked",
+            {
+                "pr_number": number,
+                "candidate_commit": candidate,
+                "review_decision": pr.get("reviewDecision"),
+                "required": review_required,
+            },
+        )
+        check_state, _ = observe_required_ci(
+            root, branch, state, args, pr, required, candidate
+        )
+        if check_state == "passed":
             mergeable = pr.get("mergeable")
             merge_state = pr.get("mergeStateStatus")
             if mergeable not in ("UNKNOWN", "MERGEABLE"):
@@ -1176,15 +1662,77 @@ def ensure_ready(
                 raise LifecycleError("Pull request mergeability is not clean")
             if mergeable == "MERGEABLE" and merge_state == "CLEAN":
                 host, owner, name = identity
-                if unresolved_threads(root, host, owner, name, number):
-                    raise LifecycleError("Pull request has unresolved review threads")
-                validate_review_opinions(
-                    root, host, owner, name, number, candidate, review_required, pr_author(pr)
+                try:
+                    if unresolved_threads(root, host, owner, name, number):
+                        raise LifecycleError("Pull request has unresolved review threads")
+                    validate_review_opinions(
+                        root,
+                        host,
+                        owner,
+                        name,
+                        number,
+                        candidate,
+                        review_required,
+                        pr_author(pr),
+                    )
+                except LifecycleError as error:
+                    record_integration_event(
+                        root,
+                        branch,
+                        state,
+                        args,
+                        "approval_check_failed",
+                        {"error": str(error), "pr_number": number},
+                    )
+                    raise
+                state["phase"] = "ready_to_merge"
+                save_integration_state(root, branch, state)
+                record_integration_event(
+                    root,
+                    branch,
+                    state,
+                    args,
+                    "approval_check_passed",
+                    {
+                        "pr_number": number,
+                        "candidate_commit": candidate,
+                        "review_required": review_required,
+                    },
                 )
                 return pr
         if monotonic() >= deadline:
+            state["phase"] = (
+                "waiting_for_mergeability"
+                if check_state == "passed"
+                else "ci_wait_timed_out"
+            )
+            save_integration_state(root, branch, state)
+            record_integration_event(
+                root,
+                branch,
+                state,
+                args,
+                "ci_wait_timed_out",
+                {"pr_number": number, "candidate_commit": candidate},
+            )
             raise LifecycleError("Timed out waiting for all required CI checks")
-        sleep(10)
+        if check_state == "passed":
+            state["phase"] = "waiting_for_mergeability"
+            save_integration_state(root, branch, state)
+        try:
+            sleep(10)
+        except KeyboardInterrupt:
+            state["phase"] = "interrupted"
+            save_integration_state(root, branch, state)
+            record_integration_event(
+                root,
+                branch,
+                state,
+                args,
+                "ci_wait_interrupted",
+                {"pr_number": number, "candidate_commit": candidate},
+            )
+            raise
 
 
 def remote_feature_tip(root: Path, branch: str) -> str | None:
@@ -1456,14 +2004,50 @@ def integrate_locked(root: Path, branch: str, args: argparse.Namespace) -> int:
     required, review_required = policy(config)
     identity = origin_repository(root)
     repository = "/".join(identity)
+    approval_record = read_json(storage(root, branch) / "approval.json")
+    criteria_hash = approval_record.get("acceptance_criteria_sha256")
+    if not isinstance(criteria_hash, str):
+        raise LifecycleError("Approval record has no acceptance criteria identity")
+    state_identity: dict[str, object] = {
+        "repository": repository,
+        "branch": branch,
+        "candidate_commit": candidate,
+        "candidate_tree": tree,
+        "acceptance_criteria_sha256": criteria_hash,
+        "quality_policy_sha256": binding[3],
+        "required_ci": required,
+    }
+    state = start_or_resume_integration(root, branch, state_identity, args)
     current = current_branch(root)
     pr = find_pr(root, repository, branch)
+    number: int | None = None
     if pr is not None:
         number = validate_pr(pr, branch, config.base, None)
+        update_pull_request_state(root, branch, state, args, pr, number)
         if pr.get("state") == "MERGED":
             validate_pr(pr, branch, config.base, candidate)
+            operations = state["operations"]
+            assert isinstance(operations, dict)
+            operations["pr_creation"] = "completed"
+            operations["merge"] = "completed"
+            state["phase"] = "cleanup"
+            save_integration_state(root, branch, state)
+            record_integration_event(
+                root,
+                branch,
+                state,
+                args,
+                "merged_pr_recovered",
+                {"pr_number": number, "merge_commit": pr.get("mergeCommit")},
+            )
             working_branch = cleanup(
                 root, config, branch, candidate, pr, identity, args, binding
+            )
+            operations["cleanup"] = "completed"
+            state["phase"] = "completed"
+            save_integration_state(root, branch, state)
+            record_integration_event(
+                root, branch, state, args, "integration_completed", {"pr_number": number}
             )
             print(json_text({
                 "integrated": True,
@@ -1474,50 +2058,283 @@ def integrate_locked(root: Path, branch: str, args: argparse.Namespace) -> int:
             return 0
         if pr.get("state") != "OPEN":
             raise LifecycleError("Existing pull request is not open")
+        operations = state["operations"]
+        assert isinstance(operations, dict)
+        operations["pr_creation"] = "completed"
+        save_integration_state(root, branch, state)
+    elif state.get("pr_number") is not None:
+        raise LifecycleError(
+            "The previously recorded pull request cannot be found; refusing to "
+            "create a replacement for the same candidate"
+        )
     protection_report = verify_branch_protection(root, identity, config)
     if current not in (branch, config.base):
         raise LifecycleError("Integration requires the feature or base branch")
     if current != branch or head_commit(root) != candidate:
         raise LifecycleError("Unmerged integration requires the approved feature branch")
     base_oid = check_base(root, config, candidate)
-    final_checks(root, config, branch, binding, args)
+    state["base_commit"] = base_oid
+    state["phase"] = "final_verification"
+    operations = state["operations"]
+    assert isinstance(operations, dict)
+    operations["final_verification"] = "started"
+    save_integration_state(root, branch, state)
+    record_integration_event(
+        root,
+        branch,
+        state,
+        args,
+        "final_verification_started",
+        {"candidate_commit": candidate},
+    )
+    try:
+        final_checks(root, config, branch, binding, args)
+    except LifecycleError as error:
+        state["phase"] = "final_verification_failed"
+        operations["final_verification"] = "failed"
+        save_integration_state(root, branch, state)
+        record_integration_event(
+            root,
+            branch,
+            state,
+            args,
+            "final_verification_failed",
+            {"error": str(error)},
+        )
+        raise
+    operations["final_verification"] = "completed"
+    save_integration_state(root, branch, state)
+    record_integration_event(
+        root,
+        branch,
+        state,
+        args,
+        "final_verification_passed",
+        {"candidate_commit": candidate},
+    )
     ensure_binding(root, branch, args, binding)
     if origin_repository(root) != identity:
         raise LifecycleError("Origin repository changed during verification")
-    run_git(root, ["push", "origin", f"{candidate}:refs/heads/{branch}"])
+
+    push_status = operations.get("push")
+    remote_tip = None
+    if push_status in ("started", "completed"):
+        remote_tip = remote_feature_tip(root, branch)
+        if remote_tip == candidate:
+            operations["push"] = "completed"
+            save_integration_state(root, branch, state)
+            record_integration_event(
+                root,
+                branch,
+                state,
+                args,
+                "push_reused" if push_status == "completed" else "push_recovered",
+                {"remote_tip": remote_tip, "candidate_commit": candidate},
+            )
+        elif push_status == "completed":
+            raise LifecycleError(
+                "The previously published candidate is no longer the remote "
+                "feature tip; refusing to republish over changed remote state"
+            )
+    elif push_status != "not_started":
+        raise LifecycleError("Integration push state is invalid")
+
+    if operations.get("push") != "completed":
+        if remote_tip is not None:
+            ancestry = run_git(
+                root, ["merge-base", "--is-ancestor", remote_tip, candidate], check=False
+            )
+            if ancestry.returncode == 1:
+                raise LifecycleError(
+                    "Remote feature branch is not an ancestor of the approved "
+                    "candidate; refusing to overwrite it"
+                )
+            if ancestry.returncode != 0:
+                raise LifecycleError("Unable to verify the remote feature branch tip")
+        operations["push"] = "started"
+        state["phase"] = "publishing_candidate"
+        save_integration_state(root, branch, state)
+        record_integration_event(
+            root,
+            branch,
+            state,
+            args,
+            "candidate_push_started",
+            {"previous_remote_tip": remote_tip, "candidate_commit": candidate},
+        )
+        run_git(root, ["push", "origin", f"{candidate}:refs/heads/{branch}"])
+        operations["push"] = "completed"
+        save_integration_state(root, branch, state)
+        record_integration_event(
+            root,
+            branch,
+            state,
+            args,
+            "candidate_push_completed",
+            {"candidate_commit": candidate},
+        )
+
     if pr is None:
+        operations = state["operations"]
+        assert isinstance(operations, dict)
+        pr_creation = operations.get("pr_creation")
+        pr_creation_execution = state.get("pr_creation_execution_id")
+        if pr_creation == "completed":
+            raise LifecycleError(
+                "Pull request creation was recorded as complete but the pull "
+                "request is missing; refusing to create a replacement"
+            )
+        if pr_creation in ("started", "unknown") and pr_creation_execution != args.execution_id:
+            state["phase"] = "pr_creation_outcome_unknown"
+            save_integration_state(root, branch, state)
+            record_integration_event(
+                root,
+                branch,
+                state,
+                args,
+                "pr_creation_outcome_unknown",
+                {"candidate_commit": candidate},
+            )
+            raise LifecycleError(
+                "The previous pull request creation outcome is unknown. Inspect "
+                f"GitHub for a PR from {branch} to {config.base}, then run "
+                f"`eng-lifecycle resume --repo . --feature {branch}` after it "
+                "appears; no replacement PR was created."
+            )
         body = "Approved candidate: " + candidate + "\n\nAcceptance criteria:\n" + "\n".join(
             f"- {item}" for item in criteria
         )
-        gh(root, [
-            "pr", "create", "--repo", repository, "--head", branch, "--base", config.base,
-            "--title", branch.removeprefix(config.feature_prefix).replace("-", " "),
-            "--body", body,
-        ])
-        pr = find_pr(root, repository, branch)
+        operations["pr_creation"] = "started"
+        state["pr_creation_execution_id"] = args.execution_id
+        state["phase"] = "creating_pull_request"
+        save_integration_state(root, branch, state)
+        record_integration_event(
+            root,
+            branch,
+            state,
+            args,
+            "pr_creation_started",
+            {"candidate_commit": candidate, "base": config.base},
+        )
+        try:
+            gh(root, [
+                "pr", "create", "--repo", repository, "--head", branch, "--base", config.base,
+                "--title", branch.removeprefix(config.feature_prefix).replace("-", " "),
+                "--body", body,
+            ])
+            pr = find_pr(root, repository, branch)
+        except LifecycleError as error:
+            operations["pr_creation"] = "unknown"
+            state["phase"] = "pr_creation_outcome_unknown"
+            save_integration_state(root, branch, state)
+            record_integration_event(
+                root,
+                branch,
+                state,
+                args,
+                "pr_creation_outcome_unknown",
+                {"error": str(error), "candidate_commit": candidate},
+            )
+            raise LifecycleError(
+                "Pull request creation outcome is unknown; resume will look for "
+                f"the existing PR and will not create a duplicate: {error}"
+            ) from error
         if pr is None:
-            raise LifecycleError("Created pull request could not be located")
+            operations["pr_creation"] = "unknown"
+            state["phase"] = "pr_creation_outcome_unknown"
+            save_integration_state(root, branch, state)
+            record_integration_event(
+                root,
+                branch,
+                state,
+                args,
+                "pr_creation_outcome_unknown",
+                {"candidate_commit": candidate},
+            )
+            raise LifecycleError(
+                "Pull request creation returned without a visible PR; refusing "
+                "to repeat the operation until its remote outcome is known"
+            )
         number = validate_pr(pr, branch, config.base, candidate)
+        update_pull_request_state(root, branch, state, args, pr, number)
+        operations["pr_creation"] = "completed"
+        save_integration_state(root, branch, state)
+        record_integration_event(
+            root, branch, state, args, "pull_request_created", {"pr_number": number}
+        )
+    else:
+        assert number is not None
+        operations = state["operations"]
+        assert isinstance(operations, dict)
+        if operations.get("pr_creation") != "completed":
+            operations["pr_creation"] = "completed"
+            save_integration_state(root, branch, state)
+            record_integration_event(
+                root,
+                branch,
+                state,
+                args,
+                "pull_request_recovered",
+                {"pr_number": number},
+            )
     ready = ensure_ready(
-        root, repository, identity, number, branch, config.base, candidate, required, review_required
+        root,
+        repository,
+        identity,
+        number,
+        branch,
+        config.base,
+        candidate,
+        required,
+        review_required,
+        state,
+        args,
     )
+    update_pull_request_state(root, branch, state, args, ready, number)
     if ready.get("baseRefOid") != base_oid:
         raise LifecycleError("Pull request base differs from the verified remote base")
     ensure_binding(root, branch, args, binding)
     latest = pull_request(root, repository, number)
     if validate_pr(latest, branch, config.base, candidate) != number:
         raise LifecycleError("Pull request identity changed during integration")
-    validate_review_policy(latest, review_required)
-    if latest.get("baseRefOid") != ready.get("baseRefOid"):
-        raise LifecycleError("Pull request base changed during verification")
-    if required_checks(latest, required) != "passed":
-        raise LifecycleError("Required CI checks are no longer passing")
-    if latest.get("mergeable") != "MERGEABLE" or latest.get("mergeStateStatus") != "CLEAN":
-        raise LifecycleError("Pull request is no longer mergeable")
-    if unresolved_threads(root, *identity, number):
-        raise LifecycleError("Pull request has unresolved review threads")
-    validate_review_opinions(
-        root, *identity, number, candidate, review_required, pr_author(latest)
+    record_integration_event(
+        root,
+        branch,
+        state,
+        args,
+        "pre_merge_checks_started",
+        {"pr_number": number, "candidate_commit": candidate},
+    )
+    try:
+        validate_review_policy(latest, review_required)
+        if latest.get("baseRefOid") != ready.get("baseRefOid"):
+            raise LifecycleError("Pull request base changed during verification")
+        if required_checks(latest, required) != "passed":
+            raise LifecycleError("Required CI checks are no longer passing")
+        if latest.get("mergeable") != "MERGEABLE" or latest.get("mergeStateStatus") != "CLEAN":
+            raise LifecycleError("Pull request is no longer mergeable")
+        if unresolved_threads(root, *identity, number):
+            raise LifecycleError("Pull request has unresolved review threads")
+        validate_review_opinions(
+            root, *identity, number, candidate, review_required, pr_author(latest)
+        )
+    except LifecycleError as error:
+        record_integration_event(
+            root,
+            branch,
+            state,
+            args,
+            "pre_merge_checks_failed",
+            {"pr_number": number, "error": str(error)},
+        )
+        raise
+    record_integration_event(
+        root,
+        branch,
+        state,
+        args,
+        "pre_merge_approval_check_passed",
+        {"pr_number": number, "candidate_commit": candidate},
     )
     if origin_repository(root) != identity:
         raise LifecycleError("Origin repository changed during integration")
@@ -1526,6 +2343,14 @@ def integrate_locked(root: Path, branch: str, args: argparse.Namespace) -> int:
     if verify_branch_protection(root, identity, config) != protection_report:
         raise LifecycleError("Branch protection changed during integration")
     ensure_binding(root, branch, args, binding)
+    operations = state["operations"]
+    assert isinstance(operations, dict)
+    operations["merge"] = "started"
+    state["phase"] = "merging"
+    save_integration_state(root, branch, state)
+    record_integration_event(
+        root, branch, state, args, "merge_started", {"pr_number": number}
+    )
     gh(root, [
         "pr", "merge", str(number), "--repo", repository, "--merge",
         "--match-head-commit", candidate,
@@ -1533,8 +2358,40 @@ def integrate_locked(root: Path, branch: str, args: argparse.Namespace) -> int:
     merged = pull_request(root, repository, number)
     if validate_pr(merged, branch, config.base, candidate) != number:
         raise LifecycleError("Pull request identity changed after merge")
+    if merged.get("state") != "MERGED":
+        state["phase"] = "merge_outcome_unknown"
+        save_integration_state(root, branch, state)
+        record_integration_event(
+            root,
+            branch,
+            state,
+            args,
+            "merge_outcome_unknown",
+            {"pr_number": number, "state": merged.get("state")},
+        )
+        raise LifecycleError(
+            "GitHub did not confirm the pull request merge; run resume to "
+            "inspect the remote result before retrying"
+        )
+    operations["merge"] = "completed"
+    state["phase"] = "cleanup"
+    save_integration_state(root, branch, state)
+    record_integration_event(
+        root,
+        branch,
+        state,
+        args,
+        "merge_completed",
+        {"pr_number": number, "merge_commit": merged.get("mergeCommit")},
+    )
     working_branch = cleanup(
         root, config, branch, candidate, merged, identity, args, binding
+    )
+    operations["cleanup"] = "completed"
+    state["phase"] = "completed"
+    save_integration_state(root, branch, state)
+    record_integration_event(
+        root, branch, state, args, "integration_completed", {"pr_number": number}
     )
     print(json_text({
         "integrated": True,
