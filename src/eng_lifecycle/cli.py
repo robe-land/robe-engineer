@@ -47,6 +47,7 @@ from .gitops import (
 )
 from .metadata import prepare_index
 from .workspace import workspace_audit
+from .visual import run_visual_verification, validate_visual_evidence
 
 
 def branch_name(feature: str, prefix: str) -> str:
@@ -1169,6 +1170,13 @@ def validate_evidence(
             or result["duration_seconds"] < 0
         ):
             raise LifecycleError("Readiness evidence contains a failed or skipped check")
+    validate_visual_evidence(
+        config.root,
+        config,
+        str(expected["candidate_commit"]),
+        str(expected["candidate_tree"]),
+        evidence.get("visual_verification"),
+    )
     return review
 
 
@@ -1257,7 +1265,10 @@ def cmd_review(args: argparse.Namespace) -> int:
             result["authorization"] = check.authorization
             result["authorized"] = True
         results.append(result)
+    visual_result = run_visual_verification(root, config, candidate, tree)
     failed = [result for result in results if result["exit_code"] != 0]
+    if visual_result["status"] == "failed":
+        failed.append({"gate": "visual_verification_gate"})
     ensure_no_git_operation(root)
     ensure_clean(root)
     reuse_context_after = readiness_reuse_context(root, config)
@@ -1290,6 +1301,7 @@ def cmd_review(args: argparse.Namespace) -> int:
         "acceptance_criteria": criteria,
         "quality_policy_sha256": policy_hash,
         "commands": results,
+        "visual_verification": visual_result,
         "readiness_reuse_context": recorded_reuse_context,
         "handoff": handoff,
         "passed": not failed,
@@ -1320,6 +1332,8 @@ def cmd_review(args: argparse.Namespace) -> int:
                 "ready": not failed,
                 "failed_count": len(failed),
                 "quality_policy_sha256": policy_hash,
+                "visual_verification_status": visual_result["status"],
+                "visual_verification_error": visual_result.get("error"),
                 "acceptance_criteria_sha256": criteria_hash,
                 "review_packet_sha256": review_hash,
                 "evidence_sha256": evidence_hash,
@@ -1471,6 +1485,29 @@ def validate_approval_record(record: dict[str, object]) -> None:
             or handoff["path_disposition_count"] < 0
         ):
             raise LifecycleError("Invalid approval record; workspace handoff is malformed")
+    if "visual_baseline_update" in record:
+        update = record["visual_baseline_update"]
+        if (
+            not isinstance(update, dict)
+            or set(update)
+            != {
+                "candidate_commit",
+                "version",
+                "manifest_sha256",
+                "evidence_sha256",
+            }
+            or update.get("candidate_commit") != record["candidate_commit"]
+            or not isinstance(update.get("version"), str)
+            or not update["version"].strip()
+            or any(
+                not isinstance(update.get(field), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", update[field])
+                for field in ("manifest_sha256", "evidence_sha256")
+            )
+        ):
+            raise LifecycleError(
+                "Invalid approval record; visual baseline update is malformed"
+            )
 
 
 def cmd_approve(args: argparse.Namespace) -> int:
@@ -1525,6 +1562,18 @@ def cmd_approve(args: argparse.Namespace) -> int:
         ),
         "handoff": handoff,
     }
+    evidence = read_json(directory / "evidence.json")
+    visual = evidence.get("visual_verification")
+    if isinstance(visual, dict) and visual.get("status") == "baseline_update":
+        baseline = visual.get("baseline")
+        if not isinstance(baseline, dict):
+            raise LifecycleError("Baseline update evidence is malformed")
+        record["visual_baseline_update"] = {
+            "candidate_commit": candidate,
+            "version": baseline.get("version"),
+            "manifest_sha256": baseline.get("manifest_sha256"),
+            "evidence_sha256": sha256_bytes(evidence_bytes),
+        }
     approval_hash = write_json(directory / "approval.json", record)
     print(
         json_text(

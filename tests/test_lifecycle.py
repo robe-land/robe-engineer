@@ -22,6 +22,7 @@ from eng_lifecycle.config import LifecycleError, load_config
 from eng_lifecycle.evidence import sha256_bytes
 from eng_lifecycle.gitops import git_dir
 from eng_lifecycle.handoff import required_handoff_paths
+from eng_lifecycle.integration import approved_candidate
 from eng_lifecycle.workspace import workspace_audit
 
 
@@ -105,6 +106,158 @@ class LifecycleTest(unittest.TestCase):
                 "feature.txt",
             ]
         )
+
+    def commit_paths(self, *paths: str, message: str = "Add feature") -> int:
+        checkpoint_result, _ = self.checkpoint()
+        if checkpoint_result != 0:
+            return checkpoint_result
+        args = [
+            "commit",
+            "--repo",
+            str(self.repo),
+            "--message",
+            message,
+        ]
+        for path in paths:
+            args.extend(["--path", path])
+        return main(args)
+
+    def configure_visual_gate(
+        self, *, screenshot_passed: bool = True, layout_passed: bool = True
+    ) -> None:
+        config_path = self.repo / ".github" / "lifecycle.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        baseline_path = "tests/visual/baselines/guest.png"
+        baseline = b"approved visual baseline"
+        (self.repo / "tests/visual/baselines").mkdir(parents=True)
+        (self.repo / "tests/visual/fonts").mkdir(parents=True)
+        (self.repo / ".visual").mkdir()
+        (self.repo / "tests/visual/baselines/guest.png").write_bytes(baseline)
+        (self.repo / "playwright.config.json").write_text(
+            '{"browser":"chromium"}\n', encoding="utf-8"
+        )
+        (self.repo / "tests/visual/fixtures.json").write_text(
+            '{"identity":"guest"}\n', encoding="utf-8"
+        )
+        (self.repo / "tests/visual/fonts/test.woff2").write_bytes(b"test font")
+        config["visual_verification_gate"] = {
+            "ui_paths": ["src/ui"],
+            "baseline_paths": ["tests/visual/baselines"],
+            "baseline_manifest": "tests/visual/baselines/manifest.json",
+            "configuration_paths": [
+                "playwright.config.json",
+                "tests/visual/fixtures.json",
+                "tests/visual/fonts",
+                ".visual/verify.py",
+            ],
+            "environment": {
+                "browser": "chromium",
+                "browser_version": "1.50.0",
+                "viewport": {"width": 1280, "height": 800},
+                "locale": "en-US",
+                "timezone": "UTC",
+                "color_scheme": "light",
+                "device_scale_factor": 1,
+                "reduced_motion": "reduce",
+                "fixture_set": "tests/visual/fixtures.json",
+                "font_files": ["tests/visual/fonts/test.woff2"],
+            },
+            "required_scenarios": [
+                {
+                    "id": "guest-home",
+                    "route": "/",
+                    "identity": "guest",
+                    "business_state": "empty",
+                    "baseline_path": baseline_path,
+                }
+            ],
+            "commands": [["python3", ".visual/verify.py"]],
+        }
+        manifest_path = self.repo / "tests/visual/baselines/manifest.json"
+        manifest_path.write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "version": "2026.1",
+                    "files": {baseline_path: sha256_bytes(baseline)},
+                },
+                sort_keys=True,
+            ),
+            encoding="utf-8",
+        )
+        config_path.write_text(
+            json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
+        )
+        report_script = f'''import hashlib, json, subprocess
+
+def git(*args):
+    return subprocess.check_output(["git", *args]).decode().strip()
+
+def blob(revision, path):
+    return subprocess.check_output(["git", "show", f"{{revision}}:{{path}}"])
+
+def sha(value):
+    return hashlib.sha256(value).hexdigest()
+
+base = git("rev-parse", "develop")
+gate = json.loads(blob(base, ".github/lifecycle.json"))["visual_verification_gate"]
+manifest_raw = blob(base, gate["baseline_manifest"])
+manifest = json.loads(manifest_raw)
+fingerprints = {{}}
+for path in gate["configuration_paths"]:
+    entries = subprocess.check_output(
+        ["git", "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", path]
+    ).decode().split(chr(0))
+    for entry in filter(None, entries):
+        fingerprints[entry] = sha(blob("HEAD", entry))
+configuration = json.dumps(
+    {{"files": dict(sorted(fingerprints.items()))}},
+    sort_keys=True,
+    separators=(",", ":"),
+    ensure_ascii=False,
+).encode()
+scenario = gate["required_scenarios"][0]
+report = {{
+    "schema": 1,
+    "result": "passed",
+    "candidate_commit": git("rev-parse", "HEAD"),
+    "candidate_tree": git("rev-parse", "HEAD^{{tree}}"),
+    "baseline": {{
+        "version": manifest["version"],
+        "manifest_sha256": sha(manifest_raw),
+        "source_commit": base,
+    }},
+    "verification_config_sha256": sha(configuration),
+    "environment": gate["environment"],
+    "scenarios": [{{
+        **scenario,
+        "screenshot_passed": {screenshot_passed!r},
+        "layout": {{
+            "no_clipping": True,
+            "no_overflow": {layout_passed!r},
+            "required_elements_visible": True,
+        }},
+    }}],
+}}
+print(json.dumps(report, sort_keys=True))
+'''
+        (self.repo / ".visual/verify.py").write_text(report_script, encoding="utf-8")
+        run("git", "add", ".", cwd=self.repo)
+        run("git", "commit", "-m", "Configure visual verification", cwd=self.repo)
+        run("git", "push", "origin", "develop", cwd=self.repo)
+
+    def update_visual_baseline(self) -> tuple[str, str]:
+        path = "tests/visual/baselines/guest.png"
+        baseline = b"updated visual baseline"
+        (self.repo / path).write_bytes(baseline)
+        manifest_path = self.repo / "tests/visual/baselines/manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["version"] = "2026.2"
+        manifest["files"][path] = sha256_bytes(baseline)
+        manifest_path.write_text(
+            json.dumps(manifest, sort_keys=True), encoding="utf-8"
+        )
+        return path, "tests/visual/baselines/manifest.json"
 
     def review(self, criteria: str = "Criterion A\nCriterion B\n") -> tuple[int, Path]:
         path = self.base / "acceptance.txt"
@@ -1771,6 +1924,222 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(self.approve(criteria), 0)
         self.assertEqual(self.review()[0], 0)
         self.assertEqual(main(["status", "--repo", str(self.repo), "--feature", self.feature, "--criteria-file", str(criteria)]), 0)
+
+    def test_visual_changes_require_a_base_policy_and_cannot_be_skipped(self) -> None:
+        self.assertEqual(self.start(), 0)
+        (self.repo / "src/ui").mkdir(parents=True)
+        (self.repo / "src/ui/view.tsx").write_text("export default 1\n", encoding="utf-8")
+        self.assertEqual(self.commit_paths("src/ui/view.tsx"), 0)
+
+        result, criteria = self.review()
+        self.assertEqual(result, 1)
+        evidence = json.loads(
+            (storage(self.repo, self.feature) / "evidence.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(evidence["visual_verification"]["status"], "failed")
+        self.assertIn(
+            "visual_verification_gate",
+            evidence["visual_verification"]["error"],
+        )
+        self.assertEqual(self.approve(criteria), 2)
+
+    def test_visual_gate_records_candidate_baseline_configuration_and_scenarios(self) -> None:
+        self.configure_visual_gate()
+        self.assertEqual(self.start(), 0)
+        (self.repo / "src/ui").mkdir(parents=True)
+        (self.repo / "src/ui/view.tsx").write_text("export default 1\n", encoding="utf-8")
+        self.assertEqual(self.commit_paths("src/ui/view.tsx"), 0)
+
+        result, _ = self.review()
+        evidence = json.loads(
+            (storage(self.repo, self.feature) / "evidence.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        visual = evidence["visual_verification"]
+        self.assertEqual(result, 0, visual)
+        self.assertEqual(visual["status"], "passed")
+        self.assertEqual(visual["candidate_commit"], evidence["candidate_commit"])
+        self.assertEqual(
+            visual["baseline"]["source_commit"],
+            run("git", "rev-parse", "develop", cwd=self.repo).stdout.strip(),
+        )
+        self.assertRegex(visual["baseline"]["manifest_sha256"], r"^[0-9a-f]{64}$")
+        self.assertRegex(visual["verification_config_sha256"], r"^[0-9a-f]{64}$")
+        self.assertEqual(visual["report"]["scenarios"][0]["route"], "/")
+        self.assertEqual(visual["report"]["scenarios"][0]["identity"], "guest")
+        self.assertEqual(visual["command"]["exit_code"], 0)
+        self.assertGreaterEqual(visual["command"]["duration_seconds"], 0)
+
+    def test_approved_visual_evidence_remains_bound_after_candidate_merge(self) -> None:
+        self.configure_visual_gate()
+        self.assertEqual(self.start(), 0)
+        (self.repo / "src/ui").mkdir(parents=True)
+        (self.repo / "src/ui/view.tsx").write_text(
+            "export default 1\n", encoding="utf-8"
+        )
+        self.assertEqual(self.commit_paths("src/ui/view.tsx"), 0)
+
+        result, criteria = self.review()
+        self.assertEqual(result, 0)
+        evidence = json.loads(
+            (storage(self.repo, self.feature) / "evidence.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        candidate = evidence["candidate_commit"]
+        self.assertEqual(self.approve(criteria), 0)
+
+        run("git", "switch", "develop", cwd=self.repo)
+        run(
+            "git",
+            "merge",
+            "--no-ff",
+            self.feature,
+            "-m",
+            "Merge approved visual candidate",
+            cwd=self.repo,
+        )
+
+        approved = approved_candidate(
+            self.repo,
+            load_config(self.repo),
+            self.feature,
+            SimpleNamespace(criteria_file=str(criteria), criteria=None),
+        )
+        self.assertEqual(approved[0], candidate)
+
+    def test_candidate_cannot_remove_base_visual_policy_to_skip_gate(self) -> None:
+        self.configure_visual_gate()
+        self.assertEqual(self.start(), 0)
+        lifecycle_path = self.repo / ".github/lifecycle.json"
+        lifecycle = json.loads(lifecycle_path.read_text(encoding="utf-8"))
+        lifecycle.pop("visual_verification_gate")
+        lifecycle_path.write_text(
+            json.dumps(lifecycle, sort_keys=True, indent=2), encoding="utf-8"
+        )
+        (self.repo / "src/ui").mkdir(parents=True)
+        (self.repo / "src/ui/view.tsx").write_text("export default 1\n", encoding="utf-8")
+        self.assertEqual(
+            self.commit_paths(".github/lifecycle.json", "src/ui/view.tsx"),
+            0,
+        )
+
+        result, criteria = self.review()
+        self.assertEqual(result, 0)
+        evidence = json.loads(
+            (storage(self.repo, self.feature) / "evidence.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(evidence["visual_verification"]["status"], "passed")
+        self.assertEqual(self.approve(criteria), 0)
+
+    def test_failed_visual_or_layout_assertion_cannot_be_approved(self) -> None:
+        self.configure_visual_gate(screenshot_passed=False)
+        self.assertEqual(self.start(), 0)
+        (self.repo / "src/ui").mkdir(parents=True)
+        (self.repo / "src/ui/view.tsx").write_text("export default 1\n", encoding="utf-8")
+        self.assertEqual(self.commit_paths("src/ui/view.tsx"), 0)
+
+        result, criteria = self.review()
+        self.assertEqual(result, 1)
+        evidence = json.loads(
+            (storage(self.repo, self.feature) / "evidence.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(evidence["visual_verification"]["status"], "failed")
+        self.assertIn("Visual or layout assertion failed", evidence["visual_verification"]["error"])
+        self.assertEqual(self.approve(criteria), 2)
+
+    def test_layout_overflow_assertion_cannot_be_approved(self) -> None:
+        self.configure_visual_gate(layout_passed=False)
+        self.assertEqual(self.start(), 0)
+        (self.repo / "src/ui").mkdir(parents=True)
+        (self.repo / "src/ui/view.tsx").write_text("export default 1\n", encoding="utf-8")
+        self.assertEqual(self.commit_paths("src/ui/view.tsx"), 0)
+
+        result, criteria = self.review()
+        self.assertEqual(result, 1)
+        evidence = json.loads(
+            (storage(self.repo, self.feature) / "evidence.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(evidence["visual_verification"]["status"], "failed")
+        self.assertIn(
+            "Visual or layout assertion failed",
+            evidence["visual_verification"]["error"],
+        )
+        self.assertEqual(self.approve(criteria), 2)
+
+    def test_ui_change_cannot_be_combined_with_visual_baseline_update(self) -> None:
+        self.configure_visual_gate()
+        self.assertEqual(self.start(), 0)
+        (self.repo / "src/ui").mkdir(parents=True)
+        (self.repo / "src/ui/view.tsx").write_text("export default 1\n", encoding="utf-8")
+        baseline_paths = self.update_visual_baseline()
+        self.assertEqual(
+            self.commit_paths("src/ui/view.tsx", *baseline_paths),
+            0,
+        )
+
+        result, criteria = self.review()
+        self.assertEqual(result, 1)
+        evidence = json.loads(
+            (storage(self.repo, self.feature) / "evidence.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(evidence["visual_verification"]["status"], "failed")
+        self.assertIn(
+            "may not change visual baselines and UI paths together",
+            evidence["visual_verification"]["error"],
+        )
+        self.assertEqual(self.approve(criteria), 2)
+
+    def test_baseline_only_update_is_versioned_and_bound_to_owner_approval(self) -> None:
+        self.configure_visual_gate()
+        self.assertEqual(self.start(), 0)
+        baseline_paths = self.update_visual_baseline()
+        self.assertEqual(self.commit_paths(*baseline_paths), 0)
+
+        result, criteria = self.review()
+        self.assertEqual(result, 0)
+        evidence_path = storage(self.repo, self.feature) / "evidence.json"
+        evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
+        visual = evidence["visual_verification"]
+        self.assertEqual(visual["status"], "baseline_update")
+        self.assertEqual(visual["baseline"]["version"], "2026.2")
+        self.assertNotIn("command", visual)
+        self.assertEqual(self.approve(criteria), 0)
+        approval = json.loads(
+            (storage(self.repo, self.feature) / "approval.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(
+            approval["visual_baseline_update"],
+            {
+                "candidate_commit": evidence["candidate_commit"],
+                "version": "2026.2",
+                "manifest_sha256": visual["baseline"]["manifest_sha256"],
+                "evidence_sha256": sha256_bytes(evidence_path.read_bytes()),
+            },
+        )
+        approval["visual_baseline_update"]["manifest_sha256"] = "0" * 64
+        approval_path = storage(self.repo, self.feature) / "approval.json"
+        approval_path.write_text(json.dumps(approval), encoding="utf-8")
+        with self.assertRaises(LifecycleError):
+            approved_candidate(
+                self.repo,
+                load_config(self.repo),
+                self.feature,
+                SimpleNamespace(criteria_file=str(criteria), criteria=None),
+            )
 
     def test_readiness_check_mutating_worktree_fails(self) -> None:
         self.assertEqual(self.start(), 0)

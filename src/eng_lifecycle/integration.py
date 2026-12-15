@@ -836,6 +836,24 @@ def approved_candidate(
             raise LifecycleError(f"Approval does not match current {key}")
     validate_evidence(config, directory, expected)
     validate_architecture_review(directory, expected)
+    evidence_path = directory / "evidence.json"
+    evidence = read_json(evidence_path)
+    visual = evidence.get("visual_verification")
+    expected_baseline_update = None
+    if isinstance(visual, dict) and visual.get("status") == "baseline_update":
+        baseline = visual.get("baseline")
+        if not isinstance(baseline, dict):
+            raise LifecycleError("Baseline update evidence is malformed")
+        expected_baseline_update = {
+            "candidate_commit": candidate,
+            "version": baseline.get("version"),
+            "manifest_sha256": baseline.get("manifest_sha256"),
+            "evidence_sha256": sha256_bytes(evidence_path.read_bytes()),
+        }
+    if record.get("visual_baseline_update") != expected_baseline_update:
+        raise LifecycleError(
+            "Approval does not bind the visual baseline update evidence"
+        )
     architecture_review_hash = sha256_bytes(
         (directory / "architecture-review.json").read_bytes()
     )

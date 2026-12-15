@@ -201,6 +201,46 @@ The entry point compiles the Python sources and runs the unit suite. The
 lifecycle readiness gate invokes it; verification alone does not record
 approval or authorize integration.
 
+### Product visual verification
+
+Product repositories may configure `visual_verification_gate` in
+`.github/lifecycle.json`. Its policy must already exist on the configured base
+branch before UI work starts. A readiness review automatically runs its single
+structured-result command when a changed path matches `ui_paths`; common UI
+file types and directories also cause review to fail if no base policy covers
+them. This is a readiness control, not a separate command an agent can elect to
+skip.
+
+The product owns its Storybook stories and components, application routes,
+fixtures, design tokens, fonts, Playwright tests, and versioned screenshot
+baselines. The shared lifecycle validates the product's report and evidence; it
+does not implement screenshot comparison. Use Playwright Test's screenshot
+assertions (for example, `toHaveScreenshot`) rather than a custom comparator.
+Configure exact browser/version, viewport, locale, timezone, color scheme,
+device scale, reduced motion, fixture set, and font files. Fingerprint the
+Playwright configuration and all fixture/font inputs in `configuration_paths`.
+Declare required scenarios with route, identity, business state, and their
+baseline path. The JSON result must bind those scenarios to the candidate,
+baseline manifest, configuration fingerprint, screenshot comparison, and
+assertions for clipping, overflow, and required-element visibility.
+
+The baseline manifest uses schema 1 with a version and a map of repository-
+relative baseline paths to SHA-256 checksums. UI candidates compare only with
+the manifest and image files already present on the configured base commit;
+they cannot update baselines in the same candidate. A baseline-only candidate
+must version and checksum its baseline changes, pass the existing readiness
+checks, and receive the normal explicit owner approval. That approval binds
+the candidate and manifest hash; subsequent visual evidence identifies the
+accepted base commit and exact manifest hash. This prevents regenerating a
+baseline inside a failing UI candidate from converting it into a pass.
+
+The lifecycle does not automatically invoke every transition: callers still
+invoke checkpoint, commit, review, architectural review, approval, and
+integration operations. Once `review` is invoked, applicable visual checks
+run automatically, and approval/integration validate the candidate-bound
+result. Integration continues to orchestrate its existing post-approval
+checks.
+
 ### Opt-in repository metadata
 
 Repositories may opt in to deterministic badge metadata with
