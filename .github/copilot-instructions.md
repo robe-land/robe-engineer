@@ -15,6 +15,14 @@ Use the repository's `eng-lifecycle` commands for lifecycle operations. The
 [Engineering lifecycle CLI guide](../README.md#engineering-lifecycle-cli)
 is the authoritative command reference. This index addresses the instruction
 discovery gap recorded in [#48](https://github.com/robe-land/robe-engineer/issues/48).
+Use its [command reference](../README.md#command-reference) for exact parser
+syntax and command effects,
+[identity and storage](../README.md#lifecycle-identity-and-storage) for record
+locations and bindings, and
+[execution history and retrieval](../README.md#execution-history-and-retrieval)
+for instrumentation coverage, recovery, and current query limitations. The
+installed CLI's parser and `--help` are authoritative when a consumer pins a
+different revision.
 
 - Start or continue work with `start` or `continue`.
 - Record workspace ownership and handoffs with `workspace-audit` and

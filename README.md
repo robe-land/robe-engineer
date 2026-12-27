@@ -190,8 +190,69 @@ complete the setup rather than using a session-specific executable path.
 
 ## Engineering lifecycle CLI
 
-The local, dependency-light lifecycle CLI supports readiness and
-post-approval integration.
+The local, dependency-light lifecycle CLI manages generated feature branches,
+workspace handoffs, candidate readiness and approval, focused verification,
+read-only GitHub observations, and post-approval integration.
+
+### Command reference
+
+This reference describes `develop`'s current parser in
+[`src/eng_lifecycle/cli.py`](src/eng_lifecycle/cli.py#L1711). The parser is the
+source of accepted command names and arguments; there are no nested
+subcommands. All commands accept optional `--repo PATH`, defaulting to `.`.
+Repeatable options are marked below. Run `eng-lifecycle --help` or
+`eng-lifecycle COMMAND --help` for the installed CLI's help.
+
+**Version scope:** at this update, the `develop` parser has Git blob
+`d6e994b6b14ec8e1367cf09648bcc0ff5a02ab87`, identical to the parser in
+consumer pin `4285bd3a7eaea3d8fd9b2557a1a53d92c9b5d633`; no implementation
+difference was found. Consumers pinned to another revision must use that
+revision's parser and `--help`. The repository's current `main` branch is a
+catalog landing branch and does not contain the CLI; the governed CLI source
+and this reference are on `develop`.
+
+`--feature` means the exact feature branch and must match the checked-out
+branch, except for `resume`'s documented post-integration recovery path.
+`--criteria` and `--criteria-file` are mutually exclusive and required on
+`review`, `architecture-review`, `approve`, `status`, `integrate`, and
+`resume`. Options shown as `...` may be repeated.
+
+| Command and supported arguments | Purpose, prerequisites, and side effects |
+| --- | --- |
+| `start [--repo PATH]` | Requires no Git operation in progress and a clean checkout of the configured base, or a clean generated local-only working branch. From the base, fetches and fast-forwards it, then creates a local-only `feature/next-<uuid>` branch (using the configured prefix); on that generated branch, verifies it remains local-only and reuses it. Changes local Git refs/checkout, but creates no lifecycle record. |
+| `continue --feature BRANCH [--repo PATH]` | Requires the named feature branch to be checked out. Reports current changes, latest checkpoint, and whether ownership still covers the audited workspace; does not stage or modify source. |
+| `checkpoint --feature BRANCH [--repo PATH] [--completed TEXT ...] [--remaining TEXT ...] [--blocker TEXT ...] --next-action TEXT [--path-disposition JSON ...]` | Requires the named feature branch, a complete workspace-audit scope, and a task owner/disposition for every changed or predeclared output path. Saves a new checkpoint and refreshes an audit; does not stage or modify source. |
+| `commit --message TEXT --path PATH ... [--authorize CATEGORY ...] [--repo PATH]` | Requires a feature branch, at least one path, a valid checkpoint/handoff, no pre-populated index, and `include` ownership for all committed paths. Stages only requested paths, prepares configured staged metadata outputs, runs the commit gate, creates a Git commit, and replaces `commit.json`. **The parser has no `--feature` option; it uses the current branch.** |
+| `review --feature BRANCH (--criteria TEXT \| --criteria-file FILE) [--authorize CATEGORY ...] [--repo PATH]` | Requires the matching checked-out feature, a clean committed candidate, valid handoff, and configured readiness checks. Runs readiness checks and applicable visual verification; replaces the current readiness evidence and review records. |
+| `architecture-review --feature BRANCH (--criteria TEXT \| --criteria-file FILE) --decision {accepted,changes-requested} --reviewer TEXT --evidence TEXT [--repo PATH]` | Requires the matching clean candidate and successful readiness evidence for the same criteria and policy. Records/replaces the architectural decision; only `accepted` can proceed to approval. |
+| `approve --feature BRANCH --message TEXT (--criteria TEXT \| --criteria-file FILE) [--repo PATH]` | Requires the exact message `APPROVED`, a clean matching candidate, valid readiness and accepted architectural review, and valid handoff. Replaces the candidate-bound approval record. The CLI checks the literal; the required user approval must still be obtained separately. |
+| `status --feature BRANCH (--criteria TEXT \| --criteria-file FILE) [--repo PATH]` | Requires the feature branch to be checked out and criteria supplied. Validates the current approval against the current candidate, policy, evidence, and handoff; reports current validity, not historical status. |
+| `integrate --feature BRANCH (--criteria TEXT \| --criteria-file FILE) [--authorize CATEGORY ...] [--repo PATH]` | Requires exact approval and valid readiness, architecture, policy, and handoff evidence. Performs configured checks and authorized remote integration operations, including push/PR, required CI/review checks, merge, and cleanup. |
+| `resume --feature BRANCH (--criteria TEXT \| --criteria-file FILE) [--authorize CATEGORY ...] [--repo PATH]` | Requires the same approved candidate and integration identity. Recovers an interrupted integration from Git, GitHub, and local integration state; from the base/generated working branch it also validates the source checkpoint and workspace audit. May continue remote/local integration operations; it is not general history retrieval. |
+| `verify-focused --feature BRANCH [--authorize CATEGORY ...] [--repo PATH]` | Requires the matching feature branch and configured focused checks. Runs the checks, fingerprints configured inputs and Git state before/after, and writes a diagnostic receipt. It does not confer readiness or approval. |
+| `project-reconcile --owner LOGIN --number NUMBER [--repo PATH]` | Requires valid project coordinates, a usable repository origin, and GitHub API access. Reads and paginates the organization Project, prints the snapshot/reconciliation result, and does not persist it or mutate GitHub. |
+| `workspace-audit --workspace PATH ... [--repo PATH]` | Requires at least one accessible Git repository path. Reads linked worktree identities/status and locally known upstream divergence, writes a unique audit snapshot under the coordinator's Git metadata, and does not fetch or modify source. |
+| `verify-protection [--repo PATH]` | Requires a configured origin/policy and GitHub access. Reads branch-protection state and prints a report; does not change protection or persist a report. |
+
+Typical setup and handoff syntax:
+
+```sh
+eng-lifecycle start --repo .
+eng-lifecycle workspace-audit --repo . --workspace "$PWD"
+eng-lifecycle checkpoint --repo . --feature <branch> \
+  --completed "Implemented validation" \
+  --remaining "Add malformed-input coverage" \
+  --path-disposition '{"worktree":"/path/to/repository","path":"src/module.py","task":"issue-or-task-id","disposition":"include","reason":"Part of this increment"}' \
+  --next-action "Add the malformed-input test"
+eng-lifecycle commit --repo . --message "Implement validation" --path src/module.py
+```
+
+The command reference above describes the approval and integration commands,
+including their prerequisites and effects. It does not provide an end-to-end
+approval transcript. The command reference and operational descriptions are
+cross-linked from
+[Copilot instructions](.github/copilot-instructions.md#lifecycle-command-map)
+so both engineers and agents can discover them.
 
 ### Consumer adoption
 
@@ -318,11 +379,12 @@ eng-lifecycle start --repo .
 eng-lifecycle commit --repo . --message "Implement increment" --path src
 ```
 
-`start` initiates a feature and prints the generated or reused branch. For an
-already active feature, use `continue` with that branch; it never creates or
-switches branches. For later `commit`, `review`, `architecture-review`,
-`approve`, `status`, `integrate`, and `resume` commands, pass the feature
-branch to `--feature`.
+This abbreviated example assumes the workspace audit and checkpoint required
+by `commit` have already been completed. `start` initiates work and prints the
+generated or reused branch. For an already active feature, use `continue`
+with that branch; it never creates or switches branches. Commands whose
+parser accepts `--feature` require the exact branch; `commit` is the
+intentional exception and reads the currently checked-out feature branch.
 
 Install the repository pre-commit hook separately:
 
@@ -389,13 +451,14 @@ requires a complete audit and valid source checkpoint; recovery verifies
 branch identity and refuses to switch over changed work. The commit command
 also rejects staged paths not assigned `include` for the task.
 
-These operations write structured execution events with outcome and elapsed
-time under `.git/engineering-lifecycle-events/`. Checkpoints and
-audits do not stage or modify source files, capture file contents, or confer
-readiness, acceptance, or approval. Readiness review still requires a clean
-committed candidate, so unresolved unrelated work must be kept out of the
-candidate without stashing or resetting it. `resume` remains exclusively for
-recovering an interrupted post-approval integration.
+Checkpoint and audit operations do not stage or modify source files, capture
+file contents, or confer readiness, acceptance, or approval. Invocation-event
+coverage is limited to a defined subset of commands; see
+[Execution history and retrieval](#execution-history-and-retrieval). Readiness
+review still requires a clean committed candidate, so unresolved unrelated
+work must be kept out of the candidate without stashing or resetting it.
+`resume` remains exclusively for recovering an interrupted post-approval
+integration.
 
 The repository's `.github/lifecycle.json` defines commands as shell-like
 strings or argument arrays, executed directly without a shell. Readiness
@@ -629,3 +692,163 @@ candidate; the earlier Increment 1 approval did not authorize integration.
 If the base or candidate changes, produce new readiness evidence and obtain
 new approval. The separate Increment 1 branch is not the combined PR's
 feature branch and is not automatically cleaned up by this integration.
+
+### Lifecycle identity and storage
+
+The CLI has no independent lifecycle UUID. A lifecycle/work context is
+identified by the resolved repository and its generated feature branch.
+Subsequent commands associate with it by resolving `--repo` to a Git root and
+requiring `--feature` to match the checked-out branch (with the `commit`
+exception described above). The branch-derived storage directory is not a
+separate work-item or candidate ID.
+
+Other identifiers have distinct purposes:
+
+| Identity | Meaning and use |
+| --- | --- |
+| Lifecycle | Repository root plus feature branch. Local feature metadata is partitioned by a short hash of that branch. |
+| Work item | The caller-supplied `task` string in each checkpoint path disposition. It labels ownership; it is not validated as a GitHub issue, foreign key, or queryable index. |
+| Candidate | Git commit OID and tree OID. Readiness, architectural review, and approval also bind repository, branch, base, acceptance-criteria hash, and quality-policy hash. |
+| Execution | A UUID for one instrumented CLI invocation. The general event uses it as both `execution_id` and `event_id`; integration events carry it to correlate phases across invocations. |
+| Integration | A 32-hex prefix of SHA-256 over the integration identity: repository name, branch, candidate commit/tree, acceptance-criteria hash, quality-policy hash, and required CI names. A change in candidate or these inputs selects a different integration identity. |
+
+```mermaid
+flowchart LR
+  R["Resolved repository"] --> B["Generated feature branch"]
+  B --> L["Lifecycle context<br/>repository + branch"]
+  L --> H["SHA-256(branch) prefix"]
+  H --> F["Git-dir/engineering-lifecycle/<branch-hash>"]
+  F --> M["Mutable current-state files"]
+  F --> U["Unique-ID checkpoints and receipts"]
+  F --> I["Integration state and phase events"]
+  R --> E["Git-dir/engineering-lifecycle-events/<execution-id>.json"]
+  B --> C["Candidate<br/>commit + tree"]
+  C --> A["Readiness + architecture review + approval"]
+  A --> J["Integration identity<br/>candidate + criteria + policy + required CI"]
+```
+
+For each invoking worktree, `git rev-parse --absolute-git-dir` determines the
+metadata root. The principal layout is:
+
+```text
+<actual-git-dir>/
+├── engineering-lifecycle/
+│   ├── <first-16-hex-of-sha256(branch)>/
+│   │   ├── commit.json
+│   │   ├── review.json
+│   │   ├── evidence.json
+│   │   ├── architecture-review.json
+│   │   ├── approval.json
+│   │   ├── integration-state.json
+│   │   ├── post-integration.json
+│   │   ├── checkpoints/<checkpoint-uuid>.json
+│   │   ├── focused-verification/<receipt-uuid>.json
+│   │   └── integration-events/<integration-id>/<event-uuid>.json
+│   └── workspace-audits/<audit-uuid>.json
+└── engineering-lifecycle-events/<execution-uuid>.json
+```
+
+`commit.json`, readiness/review/evidence, architecture-review, approval, and
+integration-state/post-integration files are fixed-name current records and
+can be replaced by later operations. Checkpoints, focused-verification
+receipts, workspace audits, generic execution events, and integration phase
+events have unique IDs and preserve prior records during normal CLI use.
+Their JSON schemas are currently schema 1, except the approval record, which
+is schema 2. The writer uses atomic replacement and records SHA-256 digests
+where needed for consistency; unique naming is not an OS-enforced immutable
+store or a cryptographic signature. There is no automatic retention,
+expiration, or pruning policy, so unique-ID records accumulate until local
+metadata is removed.
+
+The three record classes should not be conflated:
+
+- **Mutable lifecycle state:** fixed-name files represent the latest commit,
+  readiness, architecture review, approval, and integration progress.
+- **Evidence snapshots:** each checkpoint records Git/worktree state,
+  completed/remaining work, blockers, audit reference, and path ownership;
+  each workspace audit snapshots registered worktrees; each focused
+  verification receipt captures configured command results and before/after
+  Git/content fingerprints. These unique-ID records preserve history but are
+  not immutable or signed.
+- **Chronological execution events:** generic command events record selected
+  invocation outcomes; integration phase events separately describe steps
+  such as integration start/resume, PR/CI changes, merge attempts, recovery,
+  and completion. They are not a query service or a transcript of every
+  subprocess.
+
+### Candidate-bound evidence and approval validity
+
+`review` requires a clean committed candidate and stores readiness evidence
+for its commit/tree, branch, configured base, criteria, quality policy,
+configured checks, applicable visual result, and handoff.
+`architecture-review` must follow successful readiness for the same binding.
+Approval requires an accepted architecture review and the exact `APPROVED`
+message, and binds the candidate/tree, criteria and policy hashes, readiness
+and architecture-review digests, plus handoff. The CLI record is local
+consistency evidence; it does not authenticate who supplied the message.
+
+A changed candidate commit/tree, criteria, policy, architecture review, or
+invalid handoff makes approval unusable; rerun the applicable gates and obtain
+approval for the changed candidate. A successful readiness rerun on the same
+candidate does not invalidate approval merely because incidental timing or
+evidence bytes changed. `status` validates the current approval and current
+candidate; it does not enumerate past approval attempts. GitHub state and
+configured protections remain authoritative during integration.
+
+### Execution history and retrieval
+
+The general event wrapper instruments only `continue`, `checkpoint`,
+`commit`, `review`, `architecture-review`, `approve`, `status`, `integrate`,
+`resume`, and `workspace-audit`. Each event includes schema, event/execution
+ID, command, repository path, feature branch when identifiable, UTC start/end
+timestamps, monotonic elapsed seconds, success/failure outcome, exit code,
+and a handled error message when applicable. Integration/resume events may
+also carry `integration_id` and `candidate_commit`. The general event does
+not store command stdout/stderr.
+
+Handled failures from the instrumented commands are recorded as failures,
+including nonzero command returns. Coverage is not universal: `start`,
+`verify-focused`, `verify-protection`, and `project-reconcile` do not receive
+a general invocation event; focused verification instead writes its own
+detailed unique receipt. Argument-parser failures happen before event
+instrumentation. Unexpected exceptions outside the wrapper's handled error
+types, or failure while writing the event, can also leave no general event.
+Integration phase events are written during the integration operation and
+are separate from its final invocation event.
+
+Current retrieval is limited to:
+
+- `continue --feature BRANCH`: the latest checkpoint and current worktree
+  comparison for that active branch.
+- `status --feature BRANCH --criteria ...`: validity of the current approval.
+- `resume --feature BRANCH ...`: recovery of one interrupted integration
+  using its persisted state and remote GitHub/Git state, not a listing of
+  integrations.
+- `verify-focused --feature BRANCH`: creates a receipt for the current run;
+  the command does not list earlier receipts.
+
+There is no CLI command or API to list/search historical lifecycle records by
+lifecycle, work item, candidate, branch, or repository. Those fields are
+present in some JSON records and can be inspected manually under the paths
+above; the `task` owner string has no index. `project-reconcile` reads current
+GitHub Project data and prints a result, but does not persist or search
+lifecycle history. Historical analytics and a query interface are not
+implemented or promised by this interface.
+
+### Local-only persistence and recovery boundary
+
+Lifecycle JSON lives in local Git metadata, not in the source tree, commits,
+remote refs, or GitHub. A normal clone/fetch/push does not transfer
+checkpoints, workspace audits, execution events, focused-verification
+receipts, approvals, or integration journals. A fresh clone therefore starts
+without those records even if it has the same source commits or a PR. Losing
+the repository's Git metadata (including a linked worktree's per-worktree
+Git metadata when it is pruned) loses the associated local records unless they
+were separately backed up.
+
+Committed candidate code and remote PR/CI/merge state have their own GitHub
+and Git histories. `integrate` and `resume` consult those remote sources and
+the local candidate-bound journal; they do not upload or reconstruct the
+complete local execution/checkpoint/audit history. After a verified merge,
+the source feature branch is cleaned up according to policy, while its local
+lifecycle metadata is not automatically exported or pruned.
