@@ -39,10 +39,18 @@ alone, communicate capability status.
   future paths; accompanying labels state which.
 
 The [ecosystem overview](./robe-land-ecosystem.md) records detailed
-capability evidence. The [2026-11-30 ecosystem assessment](../assessments/2026-11-30-ecosystem-assessment.md)
-is a point-in-time review, **not an approved backlog**. Its recommendations
-are not implemented or promoted to architecture decisions by this diagram
-collection.
+capability evidence.
+
+## Assessments
+
+- [Historical engineering performance baseline (2026-12-27)](../assessments/2026-12-27-engineering-performance-baseline.md)
+  and its [machine-readable measurements](../assessments/2026-12-27-engineering-performance-baseline.json)
+  report persisted local lifecycle telemetry and verification effort. This is
+  a point-in-time baseline, not a policy change or an analytics capability.
+- [Ecosystem assessment (2026-11-30)](../assessments/2026-11-30-ecosystem-assessment.md)
+  is a point-in-time review, **not an approved backlog**. Its recommendations
+  are not implemented or promoted to architecture decisions by this diagram
+  collection.
 
 ## Decisions and source repositories
 

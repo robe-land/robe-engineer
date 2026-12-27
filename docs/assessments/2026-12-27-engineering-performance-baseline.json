@@ -1,0 +1,1510 @@
+{
+  "generated_at_utc": "2026-12-27T15:33:57.584906Z",
+  "measurement": {
+    "definitions": {
+      "candidate_work_type": "Classify each available candidate commit using its changed paths from git show --name-only: documentation, application, engineering_tooling, mixed, empty_or_merge, unknown, or unavailable. This is a commit-level path heuristic, not a semantic classification of the whole work item.",
+      "durations": "Use recorded non-negative finite duration_seconds values. Report n, total, arithmetic mean, median, nearest-rank p90, minimum, and maximum; n may be lower than record count.",
+      "integration_phase_durations": "Subtract UTC occurred_at timestamps for matching start and terminal events with the same integration_id, execution_id, and phase. CI waits end only on terminal passed/failed results; pending polls are excluded. These are observed local wall spans, not runner CPU time.",
+      "outcomes": "Classify recognized success and failure values from each record; report unknown and not-run values separately.",
+      "record_counts": "Count of successfully parsed JSON files matching the documented record-family paths; parse errors are reported separately.",
+      "repeated_commands": "Group engineering-lifecycle events by feature and command. A group is repeated when it has more than one recorded event; excess invocations equal group size minus one.",
+      "work_item_identity": "No consistent work-item key is present across the scanned repositories and record families, so work-item-level rates are not calculated.",
+      "snapshots": "Readiness, integration-evidence, and commit files are current snapshots per lifecycle context, not immutable attempt histories. Snapshot counts must not be interpreted as complete execution totals."
+    },
+    "limitations": [
+      "All sources are local Git metadata; remote GitHub or CI telemetry was not queried.",
+      "Fresh clones do not reproduce local lifecycle metadata unless it is separately copied.",
+      "The CLI has no historical query interface; this baseline is a one-time offline aggregation.",
+      "The scan covers the listed checkouts and expected JSON paths, not every machine or inaccessible checkout."
+    ],
+    "metadata_root_inventory": {
+      "robe-app-games": [
+        "primary checkout Git metadata",
+        "registered e2e-port-recovery linked-worktree metadata",
+        "registered then-i-want-a-robe-app-games-folder linked-worktree metadata",
+        "registered work-item-79-api-test-determinism linked-worktree metadata",
+        "separate design-baseline-20261212 checkout Git metadata"
+      ],
+      "robe-engineer": [
+        "primary checkout Git metadata",
+        "registered lifecycle-documentation linked-worktree metadata"
+      ]
+    },
+    "record_families": [
+      "engineering-lifecycle execution events",
+      "integration events",
+      "focused-verification receipts",
+      "checkpoints",
+      "workspace audits",
+      "readiness evidence snapshots",
+      "integration evidence snapshots",
+      "commit snapshots"
+    ],
+    "scope": "Read-only aggregation of persisted local JSON records in the accessible Robe Engineer and RobeGames checkouts."
+  },
+  "repositories": [
+    {
+      "checkpoints": {
+        "distinct_feature_contexts": 10,
+        "path_disposition_count": 110,
+        "records": 32
+      },
+      "commit_snapshots": {
+        "candidate_work_types": {
+          "documentation": 15,
+          "engineering_tooling": 2,
+          "mixed": 16
+        },
+        "commit_gate_by_candidate_work_type": {
+          "documentation": {
+            "durations": {
+              "max_seconds": 0.046624,
+              "mean_seconds": 0.029391,
+              "median_seconds": 0.027739,
+              "min_seconds": 0.025379,
+              "n": 15,
+              "p90_seconds": 0.03529,
+              "total_seconds": 0.440862
+            },
+            "outcomes": {
+              "success": 15
+            },
+            "records": 15
+          },
+          "engineering_tooling": {
+            "durations": {
+              "max_seconds": 0.05657,
+              "mean_seconds": 0.052391,
+              "median_seconds": 0.052391,
+              "min_seconds": 0.048212,
+              "n": 2,
+              "p90_seconds": 0.05657,
+              "total_seconds": 0.104782
+            },
+            "outcomes": {
+              "success": 2
+            },
+            "records": 2
+          },
+          "mixed": {
+            "durations": {
+              "max_seconds": 0.098005,
+              "mean_seconds": 0.051725,
+              "median_seconds": 0.044847,
+              "min_seconds": 0.026487,
+              "n": 16,
+              "p90_seconds": 0.093763,
+              "total_seconds": 0.827595
+            },
+            "outcomes": {
+              "success": 16
+            },
+            "records": 16
+          }
+        },
+        "commit_gate_results": {
+          "durations": {
+            "max_seconds": 0.098005,
+            "mean_seconds": 0.041613,
+            "median_seconds": 0.031597,
+            "min_seconds": 0.025379,
+            "n": 33,
+            "p90_seconds": 0.067617,
+            "total_seconds": 1.373239
+          },
+          "outcomes": {
+            "success": 33
+          },
+          "records": 33
+        },
+        "distinct_candidates": 33,
+        "lifecycle_contexts_with_commit_snapshot": 33
+      },
+      "engineering_lifecycle_events": {
+        "commands": {
+          "approve": {
+            "durations": {
+              "max_seconds": 0.153022,
+              "mean_seconds": 0.07617,
+              "median_seconds": 0.063752,
+              "min_seconds": 0.028502,
+              "n": 5,
+              "p90_seconds": 0.153022,
+              "total_seconds": 0.380852
+            },
+            "outcomes": {
+              "failure": 1,
+              "success": 4
+            },
+            "records": 5
+          },
+          "architecture-review": {
+            "durations": {
+              "max_seconds": 0.158554,
+              "mean_seconds": 0.08511,
+              "median_seconds": 0.061624,
+              "min_seconds": 0.058637,
+              "n": 4,
+              "p90_seconds": 0.158554,
+              "total_seconds": 0.34044
+            },
+            "outcomes": {
+              "success": 4
+            },
+            "records": 4
+          },
+          "checkpoint": {
+            "durations": {
+              "max_seconds": 0.187989,
+              "mean_seconds": 0.093485,
+              "median_seconds": 0.072905,
+              "min_seconds": 0.040366,
+              "n": 21,
+              "p90_seconds": 0.149007,
+              "total_seconds": 1.963177
+            },
+            "outcomes": {
+              "failure": 1,
+              "success": 20
+            },
+            "records": 21
+          },
+          "commit": {
+            "durations": {
+              "max_seconds": 0.348943,
+              "mean_seconds": 0.251841,
+              "median_seconds": 0.269852,
+              "min_seconds": 0.137258,
+              "n": 10,
+              "p90_seconds": 0.34059,
+              "total_seconds": 2.518407
+            },
+            "outcomes": {
+              "success": 10
+            },
+            "records": 10
+          },
+          "continue": {
+            "durations": {
+              "max_seconds": 0.165905,
+              "mean_seconds": 0.087442,
+              "median_seconds": 0.061851,
+              "min_seconds": 0.014459,
+              "n": 16,
+              "p90_seconds": 0.165029,
+              "total_seconds": 1.399065
+            },
+            "outcomes": {
+              "failure": 1,
+              "success": 15
+            },
+            "records": 16
+          },
+          "integrate": {
+            "durations": {
+              "max_seconds": 241.838566,
+              "mean_seconds": 203.335947,
+              "median_seconds": 230.10695,
+              "min_seconds": 111.291324,
+              "n": 4,
+              "p90_seconds": 241.838566,
+              "total_seconds": 813.343789
+            },
+            "outcomes": {
+              "failure": 1,
+              "success": 3
+            },
+            "records": 4
+          },
+          "review": {
+            "durations": {
+              "max_seconds": 125.912106,
+              "mean_seconds": 98.567859,
+              "median_seconds": 98.869264,
+              "min_seconds": 76.708619,
+              "n": 9,
+              "p90_seconds": 125.912106,
+              "total_seconds": 887.110729
+            },
+            "outcomes": {
+              "success": 9
+            },
+            "records": 9
+          },
+          "status": {
+            "durations": {
+              "max_seconds": 0.058793,
+              "mean_seconds": 0.016225,
+              "median_seconds": 0.009298,
+              "min_seconds": 0.007712,
+              "n": 7,
+              "p90_seconds": 0.058793,
+              "total_seconds": 0.113572
+            },
+            "outcomes": {
+              "failure": 6,
+              "success": 1
+            },
+            "records": 7
+          },
+          "workspace-audit": {
+            "durations": {
+              "max_seconds": 0.112473,
+              "mean_seconds": 0.056665,
+              "median_seconds": 0.028004,
+              "min_seconds": 0.015581,
+              "n": 17,
+              "p90_seconds": 0.10976,
+              "total_seconds": 0.963304
+            },
+            "outcomes": {
+              "success": 17
+            },
+            "records": 17
+          }
+        },
+        "distinct_feature_contexts": 6,
+        "durations": {
+          "max_seconds": 241.838566,
+          "mean_seconds": 18.367025,
+          "median_seconds": 0.089826,
+          "min_seconds": 0.007712,
+          "n": 93,
+          "p90_seconds": 96.201055,
+          "total_seconds": 1708.133335
+        },
+        "excess_invocations_in_repeated_groups": 54,
+        "feature_command_groups": 39,
+        "maximum_invocations_for_feature_command": 10,
+        "outcomes": {
+          "failure": 10,
+          "success": 83
+        },
+        "repeated_feature_command_groups": 20
+      },
+      "focused_verification": {
+        "by_candidate_work_type": {
+          "documentation": {
+            "command_results": {
+              "durations": {
+                "max_seconds": 12.822281,
+                "mean_seconds": 12.461947,
+                "median_seconds": 12.461947,
+                "min_seconds": 12.101613,
+                "n": 2,
+                "p90_seconds": 12.822281,
+                "total_seconds": 24.923894
+              },
+              "outcomes": {
+                "success": 2
+              },
+              "records": 2
+            },
+            "durations": {
+              "max_seconds": 12.854488,
+              "mean_seconds": 12.498311,
+              "median_seconds": 12.498311,
+              "min_seconds": 12.142134,
+              "n": 2,
+              "p90_seconds": 12.854488,
+              "total_seconds": 24.996622
+            },
+            "outcomes": {
+              "success": 2
+            },
+            "records": 2
+          },
+          "empty_or_merge": {
+            "command_results": {
+              "durations": {
+                "max_seconds": 12.241962,
+                "mean_seconds": 5.64108,
+                "median_seconds": 4.66647,
+                "min_seconds": 0.085511,
+                "n": 6,
+                "p90_seconds": 12.241962,
+                "total_seconds": 33.84648
+              },
+              "outcomes": {
+                "failure": 3,
+                "success": 3
+              },
+              "records": 6
+            },
+            "durations": {
+              "max_seconds": 12.286714,
+              "mean_seconds": 4.866331,
+              "median_seconds": 0.161865,
+              "min_seconds": 0.025423,
+              "n": 7,
+              "p90_seconds": 12.286714,
+              "total_seconds": 34.064317
+            },
+            "outcomes": {
+              "failure": 4,
+              "success": 3
+            },
+            "records": 7
+          },
+          "mixed": {
+            "command_results": {
+              "durations": {
+                "max_seconds": 23.616684,
+                "mean_seconds": 19.372968,
+                "median_seconds": 19.006077,
+                "min_seconds": 12.867523,
+                "n": 11,
+                "p90_seconds": 22.570404,
+                "total_seconds": 213.102652
+              },
+              "outcomes": {
+                "failure": 3,
+                "success": 8
+              },
+              "records": 11
+            },
+            "durations": {
+              "max_seconds": 23.652062,
+              "mean_seconds": 19.41043,
+              "median_seconds": 19.040079,
+              "min_seconds": 12.90917,
+              "n": 11,
+              "p90_seconds": 22.606651,
+              "total_seconds": 213.514728
+            },
+            "outcomes": {
+              "failure": 4,
+              "success": 7
+            },
+            "records": 11
+          }
+        },
+        "command_results": {
+          "durations": {
+            "max_seconds": 23.616684,
+            "mean_seconds": 14.309107,
+            "median_seconds": 16.764901,
+            "min_seconds": 0.085511,
+            "n": 19,
+            "p90_seconds": 22.570404,
+            "total_seconds": 271.873026
+          },
+          "outcomes": {
+            "failure": 6,
+            "success": 13
+          },
+          "records": 19
+        },
+        "durations": {
+          "max_seconds": 23.652062,
+          "mean_seconds": 13.628783,
+          "median_seconds": 14.854945,
+          "min_seconds": 0.025423,
+          "n": 20,
+          "p90_seconds": 22.138544,
+          "total_seconds": 272.575667
+        },
+        "outcomes": {
+          "failure": 8,
+          "success": 12
+        },
+        "records": 20
+      },
+      "integration_events": {
+        "distinct_execution_ids": 3,
+        "distinct_integration_ids": 3,
+        "durations_from_started_completed_event_pairs": {
+          "candidate_push": {
+            "max_seconds": 2.085141,
+            "mean_seconds": 1.554655,
+            "median_seconds": 1.953423,
+            "min_seconds": 0.6254,
+            "n": 3,
+            "p90_seconds": 2.085141,
+            "total_seconds": 4.663964
+          },
+          "ci_wait": {
+            "max_seconds": 129.595162,
+            "mean_seconds": 119.169711,
+            "median_seconds": 119.28235,
+            "min_seconds": 108.631622,
+            "n": 3,
+            "p90_seconds": 129.595162,
+            "total_seconds": 357.509134
+          },
+          "final_verification": {
+            "max_seconds": 98.890851,
+            "mean_seconds": 96.791517,
+            "median_seconds": 98.802535,
+            "min_seconds": 92.681166,
+            "n": 3,
+            "p90_seconds": 98.890851,
+            "total_seconds": 290.374552
+          },
+          "merge": {
+            "max_seconds": 4.406733,
+            "mean_seconds": 4.405445,
+            "median_seconds": 4.405445,
+            "min_seconds": 4.404158,
+            "n": 2,
+            "p90_seconds": 4.406733,
+            "total_seconds": 8.810891
+          },
+          "pr_creation": {
+            "max_seconds": 3.497301,
+            "mean_seconds": 3.04529,
+            "median_seconds": 3.021568,
+            "min_seconds": 2.617,
+            "n": 3,
+            "p90_seconds": 3.497301,
+            "total_seconds": 9.135869
+          },
+          "pre_merge_checks": {
+            "max_seconds": 0.980918,
+            "mean_seconds": 0.943731,
+            "median_seconds": 0.943731,
+            "min_seconds": 0.906544,
+            "n": 2,
+            "p90_seconds": 0.980918,
+            "total_seconds": 1.887462
+          }
+        },
+        "event_types": {
+          "approval_check_passed": 2,
+          "candidate_push_completed": 3,
+          "candidate_push_started": 3,
+          "ci_check_failed": 1,
+          "ci_identity_observed": 3,
+          "ci_result_observed": 35,
+          "ci_wait_started": 3,
+          "final_verification_passed": 3,
+          "final_verification_started": 3,
+          "integration_completed": 2,
+          "integration_started": 3,
+          "merge_completed": 2,
+          "merge_started": 2,
+          "pr_creation_started": 3,
+          "pre_merge_approval_check_passed": 2,
+          "pre_merge_checks_started": 2,
+          "pull_request_created": 3,
+          "review_policy_checked": 36
+        },
+        "explicit_duration_field": {
+          "n": 0
+        },
+        "observed_ci_statuses": {
+          "passed": 2,
+          "pending": 33
+        }
+      },
+      "integration_evidence": {
+        "by_candidate_work_type": {
+          "documentation": {
+            "command_results": {
+              "durations": {
+                "max_seconds": 97.999228,
+                "mean_seconds": 38.353539,
+                "median_seconds": 28.749611,
+                "min_seconds": 17.520894,
+                "n": 13,
+                "p90_seconds": 91.711969,
+                "total_seconds": 498.596004
+              },
+              "outcomes": {
+                "success": 13
+              },
+              "records": 13
+            },
+            "durations": {
+              "n": 0
+            },
+            "outcomes": {
+              "success": 13
+            },
+            "records": 13
+          },
+          "engineering_tooling": {
+            "command_results": {
+              "durations": {
+                "max_seconds": 90.287639,
+                "mean_seconds": 57.551512,
+                "median_seconds": 57.551512,
+                "min_seconds": 24.815385,
+                "n": 2,
+                "p90_seconds": 90.287639,
+                "total_seconds": 115.103024
+              },
+              "outcomes": {
+                "success": 2
+              },
+              "records": 2
+            },
+            "durations": {
+              "n": 0
+            },
+            "outcomes": {
+              "success": 2
+            },
+            "records": 2
+          },
+          "mixed": {
+            "command_results": {
+              "durations": {
+                "max_seconds": 97.930509,
+                "mean_seconds": 30.804824,
+                "median_seconds": 24.845253,
+                "min_seconds": 16.931859,
+                "n": 17,
+                "p90_seconds": 50.073891,
+                "total_seconds": 523.682015
+              },
+              "outcomes": {
+                "success": 17
+              },
+              "records": 17
+            },
+            "durations": {
+              "n": 0
+            },
+            "outcomes": {
+              "success": 17
+            },
+            "records": 17
+          }
+        },
+        "command_results": {
+          "durations": {
+            "max_seconds": 97.999228,
+            "mean_seconds": 35.543158,
+            "median_seconds": 27.190913,
+            "min_seconds": 16.931859,
+            "n": 32,
+            "p90_seconds": 90.287639,
+            "total_seconds": 1137.381043
+          },
+          "outcomes": {
+            "success": 32
+          },
+          "records": 32
+        },
+        "outcomes": {
+          "success": 32
+        },
+        "readiness_reuse": {
+          "False": 5
+        },
+        "snapshots": 32
+      },
+      "metadata_roots_scanned": 2,
+      "observation_period_utc": {
+        "first_recorded_timestamp": "2026-11-22T02:06:38.528479+00:00",
+        "last_recorded_timestamp": "2026-12-27T03:13:16.060539+00:00"
+      },
+      "parse_errors": {},
+      "readiness_evidence": {
+        "by_candidate_work_type": {
+          "documentation": {
+            "command_results": {
+              "durations": {
+                "max_seconds": 99.699041,
+                "mean_seconds": 35.345264,
+                "median_seconds": 26.055415,
+                "min_seconds": 4.453393,
+                "n": 15,
+                "p90_seconds": 97.016399,
+                "total_seconds": 530.178966
+              },
+              "outcomes": {
+                "success": 15
+              },
+              "records": 15
+            },
+            "durations": {
+              "n": 0
+            },
+            "outcomes": {
+              "success": 15
+            },
+            "records": 15
+          },
+          "engineering_tooling": {
+            "command_results": {
+              "durations": {
+                "max_seconds": 90.182449,
+                "mean_seconds": 57.422153,
+                "median_seconds": 57.422153,
+                "min_seconds": 24.661857,
+                "n": 2,
+                "p90_seconds": 90.182449,
+                "total_seconds": 114.844306
+              },
+              "outcomes": {
+                "success": 2
+              },
+              "records": 2
+            },
+            "durations": {
+              "n": 0
+            },
+            "outcomes": {
+              "success": 2
+            },
+            "records": 2
+          },
+          "mixed": {
+            "command_results": {
+              "durations": {
+                "max_seconds": 123.104478,
+                "mean_seconds": 34.33674,
+                "median_seconds": 27.05076,
+                "min_seconds": 16.793084,
+                "n": 17,
+                "p90_seconds": 51.75617,
+                "total_seconds": 583.724583
+              },
+              "outcomes": {
+                "success": 17
+              },
+              "records": 17
+            },
+            "durations": {
+              "n": 0
+            },
+            "outcomes": {
+              "success": 17
+            },
+            "records": 17
+          }
+        },
+        "command_results": {
+          "durations": {
+            "max_seconds": 123.104478,
+            "mean_seconds": 36.139643,
+            "median_seconds": 26.705503,
+            "min_seconds": 4.453393,
+            "n": 34,
+            "p90_seconds": 90.182449,
+            "total_seconds": 1228.747855
+          },
+          "outcomes": {
+            "success": 34
+          },
+          "records": 34
+        },
+        "failed_snapshots_with_failed_visual": 0,
+        "outcomes": {
+          "success": 34
+        },
+        "snapshots": 34,
+        "visual_verification_statuses": {
+          "not_applicable": 4
+        }
+      },
+      "record_counts": {
+        "checkpoints": 32,
+        "engineering_lifecycle_events": 93,
+        "focused_verification_receipts": 20,
+        "integration_events": 111,
+        "integration_evidence_snapshots": 32,
+        "readiness_evidence_snapshots": 34,
+        "workspace_audits": 85
+      },
+      "repository": "robe-engineer",
+      "workspace_audits": {
+        "complete": 84,
+        "durations": {
+          "max_seconds": 0.132343,
+          "mean_seconds": 0.046263,
+          "median_seconds": 0.009876,
+          "min_seconds": 0.005726,
+          "n": 85,
+          "p90_seconds": 0.102869,
+          "total_seconds": 3.932316
+        },
+        "incomplete": 1,
+        "records": 85
+      }
+    },
+    {
+      "checkpoints": {
+        "distinct_feature_contexts": 24,
+        "path_disposition_count": 1254,
+        "records": 83
+      },
+      "commit_snapshots": {
+        "candidate_work_types": {
+          "application": 7,
+          "documentation": 13,
+          "engineering_tooling": 5,
+          "mixed": 23
+        },
+        "commit_gate_by_candidate_work_type": {
+          "application": {
+            "durations": {
+              "max_seconds": 107.136527,
+              "mean_seconds": 85.086517,
+              "median_seconds": 96.805325,
+              "min_seconds": 36.11911,
+              "n": 7,
+              "p90_seconds": 107.136527,
+              "total_seconds": 595.605622
+            },
+            "outcomes": {
+              "success": 7
+            },
+            "records": 7
+          },
+          "documentation": {
+            "durations": {
+              "max_seconds": 86.002462,
+              "mean_seconds": 13.707512,
+              "median_seconds": 0.038292,
+              "min_seconds": 0.026269,
+              "n": 13,
+              "p90_seconds": 77.567624,
+              "total_seconds": 178.197658
+            },
+            "outcomes": {
+              "success": 13
+            },
+            "records": 13
+          },
+          "engineering_tooling": {
+            "durations": {
+              "max_seconds": 121.951551,
+              "mean_seconds": 81.47301,
+              "median_seconds": 91.713457,
+              "min_seconds": 31.238075,
+              "n": 5,
+              "p90_seconds": 121.951551,
+              "total_seconds": 407.365052
+            },
+            "outcomes": {
+              "success": 5
+            },
+            "records": 5
+          },
+          "mixed": {
+            "durations": {
+              "max_seconds": 96.976874,
+              "mean_seconds": 59.949411,
+              "median_seconds": 55.283798,
+              "min_seconds": 0.170141,
+              "n": 23,
+              "p90_seconds": 90.963744,
+              "total_seconds": 1378.836463
+            },
+            "outcomes": {
+              "success": 23
+            },
+            "records": 23
+          }
+        },
+        "commit_gate_results": {
+          "durations": {
+            "max_seconds": 121.951551,
+            "mean_seconds": 53.333433,
+            "median_seconds": 55.131477,
+            "min_seconds": 0.026269,
+            "n": 48,
+            "p90_seconds": 96.976874,
+            "total_seconds": 2560.004795
+          },
+          "outcomes": {
+            "success": 48
+          },
+          "records": 48
+        },
+        "distinct_candidates": 48,
+        "lifecycle_contexts_with_commit_snapshot": 48
+      },
+      "engineering_lifecycle_events": {
+        "commands": {
+          "approve": {
+            "durations": {
+              "max_seconds": 0.143952,
+              "mean_seconds": 0.079754,
+              "median_seconds": 0.076385,
+              "min_seconds": 0.00572,
+              "n": 9,
+              "p90_seconds": 0.143952,
+              "total_seconds": 0.717788
+            },
+            "outcomes": {
+              "failure": 2,
+              "success": 7
+            },
+            "records": 9
+          },
+          "architecture-review": {
+            "durations": {
+              "max_seconds": 0.430706,
+              "mean_seconds": 0.14866,
+              "median_seconds": 0.08544,
+              "min_seconds": 0.072163,
+              "n": 14,
+              "p90_seconds": 0.36125,
+              "total_seconds": 2.081246
+            },
+            "outcomes": {
+              "failure": 2,
+              "success": 12
+            },
+            "records": 14
+          },
+          "checkpoint": {
+            "durations": {
+              "max_seconds": 0.130108,
+              "mean_seconds": 0.070323,
+              "median_seconds": 0.070038,
+              "min_seconds": 0.006358,
+              "n": 55,
+              "p90_seconds": 0.087253,
+              "total_seconds": 3.86775
+            },
+            "outcomes": {
+              "failure": 8,
+              "success": 47
+            },
+            "records": 55
+          },
+          "commit": {
+            "durations": {
+              "max_seconds": 122.061961,
+              "mean_seconds": 63.931376,
+              "median_seconds": 94.088016,
+              "min_seconds": 0.006112,
+              "n": 69,
+              "p90_seconds": 107.87948,
+              "total_seconds": 4411.264941
+            },
+            "outcomes": {
+              "failure": 38,
+              "success": 31
+            },
+            "records": 69
+          },
+          "continue": {
+            "durations": {
+              "max_seconds": 0.128799,
+              "mean_seconds": 0.070043,
+              "median_seconds": 0.070351,
+              "min_seconds": 0.01473,
+              "n": 40,
+              "p90_seconds": 0.097494,
+              "total_seconds": 2.801716
+            },
+            "outcomes": {
+              "failure": 3,
+              "success": 37
+            },
+            "records": 40
+          },
+          "integrate": {
+            "durations": {
+              "max_seconds": 446.379098,
+              "mean_seconds": 154.94275,
+              "median_seconds": 95.966365,
+              "min_seconds": 44.643286,
+              "n": 5,
+              "p90_seconds": 446.379098,
+              "total_seconds": 774.713748
+            },
+            "outcomes": {
+              "failure": 3,
+              "success": 2
+            },
+            "records": 5
+          },
+          "resume": {
+            "durations": {
+              "max_seconds": 515.923385,
+              "mean_seconds": 214.209076,
+              "median_seconds": 114.959832,
+              "min_seconds": 0.007324,
+              "n": 9,
+              "p90_seconds": 515.923385,
+              "total_seconds": 1927.881687
+            },
+            "outcomes": {
+              "failure": 4,
+              "success": 5
+            },
+            "records": 9
+          },
+          "review": {
+            "durations": {
+              "max_seconds": 210.139602,
+              "mean_seconds": 105.106312,
+              "median_seconds": 105.434831,
+              "min_seconds": 0.056439,
+              "n": 23,
+              "p90_seconds": 144.361433,
+              "total_seconds": 2417.445187
+            },
+            "outcomes": {
+              "failure": 9,
+              "success": 14
+            },
+            "records": 23
+          },
+          "status": {
+            "durations": {
+              "max_seconds": 0.128005,
+              "mean_seconds": 0.023671,
+              "median_seconds": 0.009707,
+              "min_seconds": 0.008075,
+              "n": 17,
+              "p90_seconds": 0.067554,
+              "total_seconds": 0.402414
+            },
+            "outcomes": {
+              "failure": 14,
+              "success": 3
+            },
+            "records": 17
+          },
+          "workspace-audit": {
+            "durations": {
+              "max_seconds": 0.107551,
+              "mean_seconds": 0.043462,
+              "median_seconds": 0.03201,
+              "min_seconds": 0.021053,
+              "n": 25,
+              "p90_seconds": 0.09057,
+              "total_seconds": 1.08656
+            },
+            "outcomes": {
+              "success": 25
+            },
+            "records": 25
+          }
+        },
+        "distinct_feature_contexts": 16,
+        "durations": {
+          "max_seconds": 515.923385,
+          "mean_seconds": 35.873169,
+          "median_seconds": 0.077609,
+          "min_seconds": 0.00572,
+          "n": 266,
+          "p90_seconds": 107.250109,
+          "total_seconds": 9542.263037
+        },
+        "excess_invocations_in_repeated_groups": 178,
+        "feature_command_groups": 88,
+        "maximum_invocations_for_feature_command": 27,
+        "outcomes": {
+          "failure": 83,
+          "success": 183
+        },
+        "repeated_feature_command_groups": 50
+      },
+      "focused_verification": {
+        "by_candidate_work_type": {
+          "application": {
+            "command_results": {
+              "durations": {
+                "max_seconds": 19.348341,
+                "mean_seconds": 16.192496,
+                "median_seconds": 18.587934,
+                "min_seconds": 5.326935,
+                "n": 6,
+                "p90_seconds": 19.348341,
+                "total_seconds": 97.154978
+              },
+              "outcomes": {
+                "failure": 2,
+                "success": 4
+              },
+              "records": 6
+            },
+            "durations": {
+              "max_seconds": 19.404425,
+              "mean_seconds": 16.241219,
+              "median_seconds": 18.634017,
+              "min_seconds": 5.375367,
+              "n": 6,
+              "p90_seconds": 19.404425,
+              "total_seconds": 97.447314
+            },
+            "outcomes": {
+              "failure": 2,
+              "success": 4
+            },
+            "records": 6
+          },
+          "empty_or_merge": {
+            "command_results": {
+              "durations": {
+                "max_seconds": 23.299739,
+                "mean_seconds": 13.691832,
+                "median_seconds": 13.151915,
+                "min_seconds": 6.193802,
+                "n": 6,
+                "p90_seconds": 23.299739,
+                "total_seconds": 82.150994
+              },
+              "outcomes": {
+                "failure": 2,
+                "success": 4
+              },
+              "records": 6
+            },
+            "durations": {
+              "max_seconds": 23.349533,
+              "mean_seconds": 13.75327,
+              "median_seconds": 13.221628,
+              "min_seconds": 6.240645,
+              "n": 6,
+              "p90_seconds": 23.349533,
+              "total_seconds": 82.519619
+            },
+            "outcomes": {
+              "failure": 2,
+              "success": 4
+            },
+            "records": 6
+          },
+          "mixed": {
+            "command_results": {
+              "durations": {
+                "max_seconds": 12.242955,
+                "mean_seconds": 8.988563,
+                "median_seconds": 8.988563,
+                "min_seconds": 5.734172,
+                "n": 2,
+                "p90_seconds": 12.242955,
+                "total_seconds": 17.977127
+              },
+              "outcomes": {
+                "success": 2
+              },
+              "records": 2
+            },
+            "durations": {
+              "max_seconds": 12.333843,
+              "mean_seconds": 9.057427,
+              "median_seconds": 9.057427,
+              "min_seconds": 5.781011,
+              "n": 2,
+              "p90_seconds": 12.333843,
+              "total_seconds": 18.114854
+            },
+            "outcomes": {
+              "success": 2
+            },
+            "records": 2
+          }
+        },
+        "command_results": {
+          "durations": {
+            "max_seconds": 23.299739,
+            "mean_seconds": 14.09165,
+            "median_seconds": 17.403017,
+            "min_seconds": 5.326935,
+            "n": 14,
+            "p90_seconds": 19.348341,
+            "total_seconds": 197.283099
+          },
+          "outcomes": {
+            "failure": 4,
+            "success": 10
+          },
+          "records": 14
+        },
+        "durations": {
+          "max_seconds": 23.349533,
+          "mean_seconds": 14.148699,
+          "median_seconds": 17.453744,
+          "min_seconds": 5.375367,
+          "n": 14,
+          "p90_seconds": 19.404425,
+          "total_seconds": 198.081787
+        },
+        "outcomes": {
+          "failure": 4,
+          "success": 10
+        },
+        "records": 14
+      },
+      "integration_events": {
+        "distinct_execution_ids": 14,
+        "distinct_integration_ids": 7,
+        "durations_from_started_completed_event_pairs": {
+          "candidate_push": {
+            "max_seconds": 2.610723,
+            "mean_seconds": 1.828897,
+            "median_seconds": 1.661294,
+            "min_seconds": 1.49894,
+            "n": 7,
+            "p90_seconds": 2.610723,
+            "total_seconds": 12.802276
+          },
+          "ci_wait": {
+            "max_seconds": 385.977825,
+            "mean_seconds": 221.352723,
+            "median_seconds": 300.325051,
+            "min_seconds": 0.698986,
+            "n": 7,
+            "p90_seconds": 385.977825,
+            "total_seconds": 1549.469063
+          },
+          "final_verification": {
+            "max_seconds": 108.662556,
+            "mean_seconds": 83.649665,
+            "median_seconds": 92.487949,
+            "min_seconds": 0.340208,
+            "n": 14,
+            "p90_seconds": 98.168386,
+            "total_seconds": 1171.095308
+          },
+          "merge": {
+            "max_seconds": 4.504196,
+            "mean_seconds": 3.961927,
+            "median_seconds": 3.949247,
+            "min_seconds": 3.610988,
+            "n": 7,
+            "p90_seconds": 4.504196,
+            "total_seconds": 27.733491
+          },
+          "pr_creation": {
+            "max_seconds": 3.049778,
+            "mean_seconds": 2.764307,
+            "median_seconds": 2.759275,
+            "min_seconds": 2.520668,
+            "n": 7,
+            "p90_seconds": 3.049778,
+            "total_seconds": 19.350148
+          },
+          "pre_merge_checks": {
+            "max_seconds": 0.987224,
+            "mean_seconds": 0.923486,
+            "median_seconds": 0.937888,
+            "min_seconds": 0.829104,
+            "n": 7,
+            "p90_seconds": 0.987224,
+            "total_seconds": 6.464402
+          }
+        },
+        "event_types": {
+          "approval_check_passed": 7,
+          "candidate_push_completed": 7,
+          "candidate_push_started": 7,
+          "ci_identity_changed": 4,
+          "ci_identity_observed": 7,
+          "ci_result_observed": 163,
+          "ci_wait_started": 9,
+          "final_verification_failed": 5,
+          "final_verification_passed": 9,
+          "final_verification_started": 14,
+          "integration_completed": 7,
+          "integration_continued": 1,
+          "integration_resumed": 6,
+          "integration_started": 7,
+          "interruption_recovered": 2,
+          "merge_completed": 7,
+          "merge_started": 7,
+          "pr_creation_started": 7,
+          "pre_merge_approval_check_passed": 7,
+          "pre_merge_checks_started": 7,
+          "pull_request_created": 7,
+          "push_reused": 2,
+          "review_policy_checked": 163
+        },
+        "explicit_duration_field": {
+          "n": 0
+        },
+        "observed_ci_statuses": {
+          "passed": 7,
+          "pending": 156
+        }
+      },
+      "integration_evidence": {
+        "by_candidate_work_type": {
+          "application": {
+            "command_results": {
+              "durations": {
+                "max_seconds": 98.081548,
+                "mean_seconds": 77.82162,
+                "median_seconds": 84.30054,
+                "min_seconds": 36.17305,
+                "n": 5,
+                "p90_seconds": 98.081548,
+                "total_seconds": 389.108101
+              },
+              "outcomes": {
+                "success": 5
+              },
+              "records": 5
+            },
+            "durations": {
+              "n": 0
+            },
+            "outcomes": {
+              "success": 5
+            },
+            "records": 5
+          },
+          "documentation": {
+            "command_results": {
+              "durations": {
+                "max_seconds": 74.281396,
+                "mean_seconds": 7.405105,
+                "median_seconds": 0.037553,
+                "min_seconds": 0.027543,
+                "n": 12,
+                "p90_seconds": 13.95941,
+                "total_seconds": 88.861262
+              },
+              "outcomes": {
+                "success": 12
+              },
+              "records": 12
+            },
+            "durations": {
+              "n": 0
+            },
+            "outcomes": {
+              "success": 12,
+              "unknown": 1
+            },
+            "records": 13
+          },
+          "engineering_tooling": {
+            "command_results": {
+              "durations": {
+                "max_seconds": 108.60279,
+                "mean_seconds": 69.976345,
+                "median_seconds": 83.373931,
+                "min_seconds": 18.502719,
+                "n": 6,
+                "p90_seconds": 108.60279,
+                "total_seconds": 419.858072
+              },
+              "outcomes": {
+                "success": 6
+              },
+              "records": 6
+            },
+            "durations": {
+              "n": 0
+            },
+            "outcomes": {
+              "success": 6
+            },
+            "records": 6
+          },
+          "mixed": {
+            "command_results": {
+              "durations": {
+                "max_seconds": 91.349394,
+                "mean_seconds": 55.439166,
+                "median_seconds": 49.677857,
+                "min_seconds": 0.194457,
+                "n": 22,
+                "p90_seconds": 88.783515,
+                "total_seconds": 1219.661655
+              },
+              "outcomes": {
+                "success": 22
+              },
+              "records": 22
+            },
+            "durations": {
+              "n": 0
+            },
+            "outcomes": {
+              "success": 22
+            },
+            "records": 22
+          }
+        },
+        "command_results": {
+          "durations": {
+            "max_seconds": 108.60279,
+            "mean_seconds": 47.055313,
+            "median_seconds": 42.632867,
+            "min_seconds": 0.027543,
+            "n": 45,
+            "p90_seconds": 91.349394,
+            "total_seconds": 2117.48909
+          },
+          "outcomes": {
+            "success": 45
+          },
+          "records": 45
+        },
+        "outcomes": {
+          "success": 45,
+          "unknown": 1
+        },
+        "readiness_reuse": {
+          "False": 8
+        },
+        "snapshots": 46
+      },
+      "metadata_roots_scanned": 5,
+      "observation_period_utc": {
+        "first_recorded_timestamp": "2026-12-01T18:33:56.393364+00:00",
+        "last_recorded_timestamp": "2026-12-27T02:49:52.966936+00:00"
+      },
+      "parse_errors": {},
+      "readiness_evidence": {
+        "by_candidate_work_type": {
+          "application": {
+            "command_results": {
+              "durations": {
+                "max_seconds": 105.218984,
+                "mean_seconds": 88.051559,
+                "median_seconds": 100.198863,
+                "min_seconds": 36.217693,
+                "n": 7,
+                "p90_seconds": 105.218984,
+                "total_seconds": 616.360912
+              },
+              "outcomes": {
+                "success": 7
+              },
+              "records": 7
+            },
+            "durations": {
+              "n": 0
+            },
+            "outcomes": {
+              "failure": 1,
+              "success": 6
+            },
+            "records": 7
+          },
+          "documentation": {
+            "command_results": {
+              "durations": {
+                "max_seconds": 75.742209,
+                "mean_seconds": 12.374788,
+                "median_seconds": 0.039644,
+                "min_seconds": 0.031616,
+                "n": 13,
+                "p90_seconds": 70.543587,
+                "total_seconds": 160.872244
+              },
+              "outcomes": {
+                "success": 13
+              },
+              "records": 13
+            },
+            "durations": {
+              "n": 0
+            },
+            "outcomes": {
+              "success": 13,
+              "unknown": 1
+            },
+            "records": 14
+          },
+          "engineering_tooling": {
+            "command_results": {
+              "durations": {
+                "max_seconds": 106.390321,
+                "mean_seconds": 69.250792,
+                "median_seconds": 83.169919,
+                "min_seconds": 18.615862,
+                "n": 6,
+                "p90_seconds": 106.390321,
+                "total_seconds": 415.504752
+              },
+              "outcomes": {
+                "success": 6
+              },
+              "records": 6
+            },
+            "durations": {
+              "n": 0
+            },
+            "outcomes": {
+              "success": 6
+            },
+            "records": 6
+          },
+          "mixed": {
+            "command_results": {
+              "durations": {
+                "max_seconds": 93.162639,
+                "mean_seconds": 58.312386,
+                "median_seconds": 57.551336,
+                "min_seconds": 0.166564,
+                "n": 23,
+                "p90_seconds": 88.996692,
+                "total_seconds": 1341.184882
+              },
+              "outcomes": {
+                "success": 23
+              },
+              "records": 23
+            },
+            "durations": {
+              "n": 0
+            },
+            "outcomes": {
+              "failure": 1,
+              "success": 22
+            },
+            "records": 23
+          }
+        },
+        "command_results": {
+          "durations": {
+            "max_seconds": 106.390321,
+            "mean_seconds": 51.71271,
+            "median_seconds": 55.721961,
+            "min_seconds": 0.031616,
+            "n": 49,
+            "p90_seconds": 100.198863,
+            "total_seconds": 2533.92279
+          },
+          "outcomes": {
+            "success": 49
+          },
+          "records": 49
+        },
+        "failed_snapshots_with_failed_visual": 2,
+        "outcomes": {
+          "failure": 2,
+          "success": 47,
+          "unknown": 1
+        },
+        "snapshots": 50,
+        "visual_verification_statuses": {
+          "baseline_update": 2,
+          "failed": 2,
+          "not_applicable": 5,
+          "passed": 1
+        }
+      },
+      "record_counts": {
+        "checkpoints": 83,
+        "engineering_lifecycle_events": 266,
+        "focused_verification_receipts": 14,
+        "integration_events": 462,
+        "integration_evidence_snapshots": 46,
+        "readiness_evidence_snapshots": 50,
+        "workspace_audits": 247
+      },
+      "repository": "robe-app-games",
+      "workspace_audits": {
+        "complete": 247,
+        "durations": {
+          "max_seconds": 0.101533,
+          "mean_seconds": 0.019286,
+          "median_seconds": 0.016316,
+          "min_seconds": 0.01153,
+          "n": 247,
+          "p90_seconds": 0.023509,
+          "total_seconds": 4.763758
+        },
+        "incomplete": 0,
+        "records": 247
+      }
+    }
+  ],
+  "schema_version": 1
+}

@@ -44,6 +44,7 @@ grant permissions, or replace their owning instructions.
 - [skills/sources/](skills/sources/): candidate skill sources with recorded provenance.
 - [skills/adopted/](skills/adopted/): canonical sources for approved reusable skills.
 - [docs/decisions/](docs/decisions/): shared engineering decisions.
+- [docs/assessments/](docs/assessments/): dated engineering assessments and performance baselines.
 - [.github/copilot-instructions.md](.github/copilot-instructions.md): persistent repository instructions.
 - [prompts/](prompts/): reusable prompt templates.
 
