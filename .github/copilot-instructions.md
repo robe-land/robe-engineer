@@ -114,81 +114,14 @@ skill.
 ## User experience design
 
 Follow the product owner's approved requirements, domain language, visual
-standards, and accessibility obligations. Those product-owned sources govern
-behavior and appearance; these reusable heuristics guide design where they
-leave room for judgment. Do not copy another product's branding or assume a
-product-specific decision applies across products.
-
-### Required constraints
-
-- Preserve approved business rules, authorization, privacy, and domain
-  distinctions. A visual reference does not authorize new capabilities or
-  data.
-- Respect the applicable accessibility requirements. Use controls with
-  correct semantics, accessible names, keyboard operation, visible focus,
-  readable contrast, and non-color state cues.
-- Make interface states truthful. Do not present synthetic content, missing
-  capabilities, unlicensed imagery, or unavailable actions as real or active.
-- Treat owner-approved design references, candidate-specific implementation
-  screenshots, and trusted verification baselines as distinct evidence.
-  Record source and approval context for references; bind screenshots to the
-  candidate, route, state, and viewport; change baselines only through their
-  owning verification lifecycle.
-- If an approved visual reference is unavailable, state the limitation and
-  request the actual artifact when fidelity depends on it. Do not claim
-  fidelity based on a textual summary alone.
-
-### Opinionated preferences
-
-Prefer a user-intent-first hierarchy, relevant information, familiar
-terminology, restrained accents, generous whitespace, consistent alignment,
-clear typography, and meaningful imagery with traceable licensing. Prefer
-separation and whitespace over repeated nested containers when grouping
-remains clear. These are design preferences, not universal layout templates;
-use the product's approved visual language and the context of the task.
-
-### Reusable patterns and anti-patterns
-
-- **Contextual next action:** make the next useful task apparent without
-  blocking exploration. For example, a participant view can foreground an
-  upcoming prediction deadline while keeping detailed rules available in
-  context. This reduces searching without hiding important information.
-- **Interaction economy:** remove clicks that merely confirm an already
-  completed operation. After successful enrollment, proceed to participation
-  with concise inline feedback; retain explicit, consequential decisions such
-  as accepting the current rules version. This reduces friction without
-  weakening consent or transaction integrity.
-- **Workflow abstraction:** organize related operations around the user's
-  goal rather than exposing internal steps as separate destinations. A
-  product may combine schedule and prediction work under Play while preserving
-  their distinct rules and states.
-- **Progressive disclosure:** show the information needed for the current
-  decision first, with deeper details available when useful. Keep routine
-  navigation focused and expose rules or explanations contextually.
-- **Semantic affordance:** use a link for navigation and a button for an
-  operation. Style the control to communicate its importance without changing
-  its meaning or keyboard behavior.
-- **Anti-pattern—redundant workflow steps:** avoid a confirmation page that
-  requires another click after an operation has already succeeded.
-- **Anti-pattern—implementation-shaped UI:** avoid exposing query results,
-  lifecycle internals, identifiers, or repeated status labels where a
-  participant needs a clear action or meaningful summary.
-- **Anti-pattern—false fidelity:** do not use unlabeled fixture content,
-  fabricated imagery, or a passing old screenshot baseline to imply that an
-  approved design is implemented.
-
-### Responsive visual verification
-
-For a meaningful visual change, cover representative routes, identity and
-business states, and wide/narrow viewports. Prefer deterministic,
-domain-valid synthetic fixtures, label them as test data, and avoid
-production mutations or unnecessary external-provider calls. Compare
-candidate screenshots to accessible approved design references and record
-deviations, responsive behavior, accessibility observations, and unavailable
-states. Technical screenshot comparison is evidence about implementation
-consistency, not a substitute for owner design acceptance. Use the product's
-existing visual-verification and baseline lifecycle; do not add thresholds or
-baseline changes merely to make an intermediate design pass.
+standards, and accessibility obligations; these product-owned sources govern
+behavior and appearance. Consult the authoritative [Reusable UX Engineering
+Guidance](../docs/standards/ux-engineering-guidance.md) for shared constraints,
+preferences, patterns, anti-patterns, examples, and visual-verification
+practice where product decisions leave room for judgment. The standard is
+provider- and product-neutral; these instructions provide discovery and
+application guidance, not a duplicate source. Do not infer product-specific
+decisions or claim fidelity to unavailable design references.
 
 ## Bounded work and communication
 
