@@ -119,6 +119,18 @@ instead of duplicating their procedures. For relational data modeling,
 reuse the adopted [Relational Database Design](../skills/adopted/relational-database-design/SKILL.md)
 skill.
 
+## User experience design
+
+Follow the product owner's approved requirements, domain language, visual
+standards, and accessibility obligations; these product-owned sources govern
+behavior and appearance. Consult the authoritative [Reusable UX Engineering
+Guidance](../docs/standards/ux-engineering-guidance.md) for shared constraints,
+preferences, patterns, anti-patterns, examples, and visual-verification
+practice where product decisions leave room for judgment. The standard is
+provider- and product-neutral; these instructions provide discovery and
+application guidance, not a duplicate source. Do not infer product-specific
+decisions or claim fidelity to unavailable design references.
+
 ## Bounded work and communication
 
 Work within the user's request, repository instructions, available
