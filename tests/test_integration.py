@@ -14,7 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from eng_lifecycle.cli import main
+from eng_lifecycle.cli import main, storage
 from eng_lifecycle.config import LifecycleError
 from eng_lifecycle.gitops import git_dir, run_git
 from eng_lifecycle.handoff import required_handoff_paths
@@ -289,6 +289,9 @@ class IntegrationTest(unittest.TestCase):
             )
         self.assertEqual(main(args), 0)
 
+    def lifecycle_storage_directory(self) -> Path:
+        return storage(self.repo, "example")
+
     def update_policy(self, **changes: object) -> None:
         path = self.repo / ".github" / "lifecycle.json"
         config = json.loads(path.read_text(encoding="utf-8"))
@@ -401,7 +404,7 @@ class IntegrationTest(unittest.TestCase):
 
         self.assertEqual(result, 0, output)
         self.assertEqual(marker.read_text(encoding="utf-8"), "x")
-        directory = next((git_dir(self.repo) / "engineering-lifecycle").iterdir())
+        directory = self.lifecycle_storage_directory()
         evidence = json.loads(
             (directory / "integration-evidence.json").read_text(encoding="utf-8")
         )
@@ -435,7 +438,7 @@ class IntegrationTest(unittest.TestCase):
 
         self.assertEqual(result, 0, output)
         self.assertEqual(marker.read_text(encoding="utf-8"), "xx")
-        directory = next((git_dir(self.repo) / "engineering-lifecycle").iterdir())
+        directory = self.lifecycle_storage_directory()
         evidence = json.loads(
             (directory / "integration-evidence.json").read_text(encoding="utf-8")
         )
@@ -460,7 +463,7 @@ class IntegrationTest(unittest.TestCase):
 
         self.assertEqual(result, 0, output)
         self.assertEqual(marker.read_text(encoding="utf-8"), "xx")
-        directory = next((git_dir(self.repo) / "engineering-lifecycle").iterdir())
+        directory = self.lifecycle_storage_directory()
         evidence = json.loads(
             (directory / "integration-evidence.json").read_text(encoding="utf-8")
         )
@@ -479,7 +482,7 @@ class IntegrationTest(unittest.TestCase):
 
         self.assertEqual(result, 0, output)
         self.assertEqual(marker.read_text(encoding="utf-8"), "xx")
-        directory = next((git_dir(self.repo) / "engineering-lifecycle").iterdir())
+        directory = self.lifecycle_storage_directory()
         evidence = json.loads(
             (directory / "integration-evidence.json").read_text(encoding="utf-8")
         )
@@ -502,7 +505,7 @@ class IntegrationTest(unittest.TestCase):
 
         self.assertEqual(result, 0, output)
         self.assertEqual(marker.read_text(encoding="utf-8"), "xx")
-        directory = next((git_dir(self.repo) / "engineering-lifecycle").iterdir())
+        directory = self.lifecycle_storage_directory()
         evidence = json.loads(
             (directory / "integration-evidence.json").read_text(encoding="utf-8")
         )
@@ -522,7 +525,7 @@ class IntegrationTest(unittest.TestCase):
 
         self.assertEqual(result, 0, output)
         self.assertEqual(marker.read_text(encoding="utf-8"), "xx")
-        directory = next((git_dir(self.repo) / "engineering-lifecycle").iterdir())
+        directory = self.lifecycle_storage_directory()
         evidence = json.loads(
             (directory / "integration-evidence.json").read_text(encoding="utf-8")
         )
@@ -895,7 +898,7 @@ class IntegrationTest(unittest.TestCase):
 
         assert self.fake.pr is not None
         self.assertEqual(self.fake.created, 1)
-        directory = next((git_dir(self.repo) / "engineering-lifecycle").iterdir())
+        directory = self.lifecycle_storage_directory()
         state_path = directory / "integration-state.json"
         interrupted_state = json.loads(state_path.read_text(encoding="utf-8"))
         first_execution = interrupted_state["active_execution_id"]
@@ -961,7 +964,7 @@ class IntegrationTest(unittest.TestCase):
                 main(["integrate", *self.args])
 
         assert self.fake.pr is not None
-        directory = next((git_dir(self.repo) / "engineering-lifecycle").iterdir())
+        directory = self.lifecycle_storage_directory()
         state_path = directory / "integration-state.json"
         interrupted_state = json.loads(state_path.read_text(encoding="utf-8"))
         first_execution = interrupted_state["active_execution_id"]
@@ -1000,7 +1003,7 @@ class IntegrationTest(unittest.TestCase):
                 main(["integrate", *self.args])
 
         assert self.fake.pr is not None
-        directory = next((git_dir(self.repo) / "engineering-lifecycle").iterdir())
+        directory = self.lifecycle_storage_directory()
         state_path = directory / "integration-state.json"
         interrupted_state = json.loads(state_path.read_text(encoding="utf-8"))
         first_execution = interrupted_state["active_execution_id"]
@@ -1399,7 +1402,7 @@ class IntegrationTest(unittest.TestCase):
         base_after = git(self.repo, "ls-remote", "origin", "refs/heads/develop").split()[0]
         self.assertNotEqual(base_after, base_before)
 
-        directory = next((git_dir(self.repo) / "engineering-lifecycle").iterdir())
+        directory = self.lifecycle_storage_directory()
         state_path = directory / "integration-state.json"
         state = json.loads(state_path.read_text(encoding="utf-8"))
         attempt = state["merge_attempt"]
@@ -1466,7 +1469,7 @@ class IntegrationTest(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 main(["integrate", *self.args])
 
-        directory = next((git_dir(self.repo) / "engineering-lifecycle").iterdir())
+        directory = self.lifecycle_storage_directory()
         state_path = directory / "integration-state.json"
         state = json.loads(state_path.read_text(encoding="utf-8"))
         self.assertEqual(state["operations"]["merge"], "started")
