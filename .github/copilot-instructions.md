@@ -227,6 +227,11 @@ Use `verify-focused` only for configured targeted diagnostics. Its receipts do
 not replace readiness verification or alter formal lifecycle evidence; see
 the CLI guide for fingerprint scope and limitations.
 
+For historical lifecycle and verification measurements, consult the dated
+[engineering performance baseline](../docs/assessments/2026-12-27-engineering-performance-baseline.md)
+and its adjacent JSON snapshot. Treat it as local persisted evidence with
+documented coverage limits, not as a change to required verification policy.
+
 Prompts should communicate the intended outcome, scope, and relevant
 constraints for the current increment. Do not require procedural prompt
 templates or initiate a subsequent increment automatically.
