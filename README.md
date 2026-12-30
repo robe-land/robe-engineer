@@ -222,7 +222,7 @@ branch, except for `resume`'s documented post-integration recovery path.
 | `start [--repo PATH]` | Requires no Git operation in progress and a clean checkout of the configured base, or a clean generated local-only working branch. From the base, fetches and fast-forwards it, then creates a local-only `feature/next-<uuid>` branch (using the configured prefix); on that generated branch, verifies it remains local-only and reuses it. Changes local Git refs/checkout, but creates no lifecycle record. |
 | `continue --feature BRANCH [--repo PATH]` | Requires the named feature branch to be checked out. Reports current changes, latest checkpoint, and whether ownership still covers the audited workspace; does not stage or modify source. |
 | `checkpoint --feature BRANCH [--repo PATH] [--completed TEXT ...] [--remaining TEXT ...] [--blocker TEXT ...] --next-action TEXT [--path-disposition JSON ...]` | Requires the named feature branch, a complete workspace-audit scope, and a task owner/disposition for every changed or predeclared output path. Saves a new checkpoint and refreshes an audit; does not stage or modify source. |
-| `commit --message TEXT --path PATH ... [--authorize CATEGORY ...] [--repo PATH]` | Requires a feature branch, at least one path, a valid checkpoint/handoff, no pre-populated index, and `include` ownership for all committed paths. Stages only requested paths, prepares configured staged metadata outputs, runs the commit gate, creates a Git commit, and replaces `commit.json`. **The parser has no `--feature` option; it uses the current branch.** |
+| `commit --message TEXT --path PATH ... [--authorize CATEGORY ...] [--repo PATH]` | Requires a feature branch, at least one path, a valid checkpoint/handoff, no pre-populated index, and `include` ownership for all committed paths. Runs configured formatting on requested paths before staging, prepares staged metadata outputs, then runs commit-gate checks fail-fast. A failed check reports its command and output and creates no candidate. Success creates a Git commit and records check outcomes in `commit.json`. **The parser has no `--feature` option; it uses the current branch.** |
 | `review --feature BRANCH (--criteria TEXT \| --criteria-file FILE) [--authorize CATEGORY ...] [--repo PATH]` | Requires the matching checked-out feature, a clean committed candidate, valid handoff, and configured readiness checks. Runs readiness checks and applicable visual verification; replaces the current readiness evidence and review records. |
 | `architecture-review --feature BRANCH (--criteria TEXT \| --criteria-file FILE) --decision {accepted,changes-requested} --reviewer TEXT --evidence TEXT [--repo PATH]` | Requires the matching clean candidate and successful readiness evidence for the same criteria and policy. Records/replaces the architectural decision; only `accepted` can proceed to approval. |
 | `approve --feature BRANCH --message TEXT (--criteria TEXT \| --criteria-file FILE) [--repo PATH]` | Requires the exact message `APPROVED`, a clean matching candidate, valid readiness and accepted architectural review, and valid handoff. Replaces the candidate-bound approval record. The CLI checks the literal; the required user approval must still be obtained separately. |
@@ -246,6 +246,11 @@ eng-lifecycle checkpoint --repo . --feature <branch> \
   --next-action "Add the malformed-input test"
 eng-lifecycle commit --repo . --message "Implement validation" --path src/module.py
 ```
+
+When configured, `formatting_gate.commands` receive the requested commit paths
+as trailing arguments and run before staging. For example, install the pinned
+formatter used by this repository with
+`.venv/bin/python -m pip install -e ".[dev]"`.
 
 The command reference above describes the approval and integration commands,
 including their prerequisites and effects. It does not provide an end-to-end
@@ -289,8 +294,8 @@ Run the required local checks from the repository root:
 ```
 
 The entry point compiles the Python sources and runs the unit suite. The
-lifecycle readiness gate invokes it; verification alone does not record
-approval or authorize integration.
+lifecycle commit and readiness gates invoke it; verification alone does not
+record approval or authorize integration.
 
 ### Product visual verification
 
