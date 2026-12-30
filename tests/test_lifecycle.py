@@ -1930,6 +1930,10 @@ print(json.dumps(report, sort_keys=True))
         self.assertEqual(self.start(), 0)
         source = self.repo / "feature.py"
         source.write_text("value = 1\n", encoding="utf-8")
+        readme = self.repo / "README.md"
+        readme.write_text("uncommitted README\n", encoding="utf-8")
+        unrelated = self.repo / "unrelated.py"
+        unrelated.write_text("untracked file\n", encoding="utf-8")
         config_path = self.repo / ".github" / "lifecycle.json"
         config = json.loads(config_path.read_text(encoding="utf-8"))
         config["commit_gate"] = {
@@ -1942,7 +1946,7 @@ print(json.dumps(report, sort_keys=True))
                 [
                     "python3",
                     "-c",
-                    "from pathlib import Path; Path('later-check-ran').touch()",
+                    "print('later verification ran')",
                 ],
             ]
         }
@@ -1951,16 +1955,142 @@ print(json.dumps(report, sort_keys=True))
         )
 
         before = run("git", "rev-parse", "HEAD", cwd=self.repo).stdout
+        checkpoint_result, _ = self.checkpoint(
+            path_dispositions=(
+                {
+                    "worktree": str(self.repo.resolve()),
+                    "path": "README.md",
+                    "task": "test-feature",
+                    "disposition": "preserve",
+                    "reason": "Preserve unrelated tracked work",
+                },
+                {
+                    "worktree": str(self.repo.resolve()),
+                    "path": "unrelated.py",
+                    "task": "test-feature",
+                    "disposition": "preserve",
+                    "reason": "Preserve unrelated untracked work",
+                },
+            )
+        )
+        self.assertEqual(checkpoint_result, 0)
         error = io.StringIO()
         with redirect_stderr(error):
-            result = self.commit_paths("feature.py", ".github/lifecycle.json")
+            result = main(
+                [
+                    "commit",
+                    "--repo",
+                    str(self.repo),
+                    "--message",
+                    "Add feature",
+                    "--path",
+                    "feature.py",
+                    "--path",
+                    ".github/lifecycle.json",
+                ]
+            )
 
         self.assertEqual(result, 2)
         self.assertIn('"failed_gate": "commit_gate"', error.getvalue())
         self.assertIn("verification failed", error.getvalue())
         self.assertIn("python3", error.getvalue())
-        self.assertFalse((self.repo / "later-check-ran").exists())
+        self.assertNotIn("later verification ran", error.getvalue())
         self.assertEqual(run("git", "rev-parse", "HEAD", cwd=self.repo).stdout, before)
+        self.assertEqual(readme.read_text(encoding="utf-8"), "uncommitted README\n")
+        self.assertEqual(unrelated.read_text(encoding="utf-8"), "untracked file\n")
+        self.assertEqual(
+            run("git", "show", ":README.md", cwd=self.repo).stdout, "initial\n"
+        )
+        self.assertEqual(
+            run("git", "show", ":feature.py", cwd=self.repo).stdout,
+            "value = 1\n",
+        )
+        self.assertFalse((storage(self.repo, self.feature) / "commit.json").exists())
+
+    def test_commit_gate_verifies_staged_snapshot_and_preserves_unrelated_work(
+        self,
+    ) -> None:
+        self.assertEqual(self.start(), 0)
+        (self.repo / "feature.py").write_text("candidate\n", encoding="utf-8")
+        config_path = self.repo / ".github" / "lifecycle.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["commit_gate"] = {
+            "commands": [
+                [
+                    "python3",
+                    "-c",
+                    "from pathlib import Path; "
+                    "assert Path('feature.py').read_text() == 'candidate\\n'; "
+                    "assert Path('README.md').read_text() == 'initial\\n'; "
+                    "assert not Path('unrelated.py').exists(); "
+                    "Path('verification-ran').touch()",
+                ]
+            ]
+        }
+        config_path.write_text(
+            json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
+        )
+        readme = self.repo / "README.md"
+        readme.write_text("uncommitted README\n", encoding="utf-8")
+        unrelated = self.repo / "unrelated.py"
+        unrelated.write_text("untracked file\n", encoding="utf-8")
+        checkpoint_result, _ = self.checkpoint(
+            path_dispositions=(
+                {
+                    "worktree": str(self.repo.resolve()),
+                    "path": "README.md",
+                    "task": "test-feature",
+                    "disposition": "preserve",
+                    "reason": "Preserve unrelated tracked work",
+                },
+                {
+                    "worktree": str(self.repo.resolve()),
+                    "path": "unrelated.py",
+                    "task": "test-feature",
+                    "disposition": "preserve",
+                    "reason": "Preserve unrelated untracked work",
+                },
+            )
+        )
+        self.assertEqual(checkpoint_result, 0)
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            result = main(
+                [
+                    "commit",
+                    "--repo",
+                    str(self.repo),
+                    "--message",
+                    "Add feature",
+                    "--path",
+                    "feature.py",
+                    "--path",
+                    ".github/lifecycle.json",
+                ]
+            )
+
+        self.assertEqual(result, 0)
+        record = json.loads(output.getvalue())
+        self.assertEqual(record["commit_gate"][0]["exit_code"], 0)
+        self.assertEqual(
+            run("git", "show", "HEAD:feature.py", cwd=self.repo).stdout,
+            "candidate\n",
+        )
+        self.assertEqual(
+            run("git", "show", "HEAD:README.md", cwd=self.repo).stdout, "initial\n"
+        )
+        self.assertEqual(readme.read_text(encoding="utf-8"), "uncommitted README\n")
+        self.assertEqual(unrelated.read_text(encoding="utf-8"), "untracked file\n")
+        self.assertFalse((self.repo / "verification-ran").exists())
+        self.assertEqual(
+            run("git", "ls-tree", "HEAD", "unrelated.py", cwd=self.repo).stdout, ""
+        )
+        worktrees = run("git", "worktree", "list", "--porcelain", cwd=self.repo)
+        self.assertEqual(
+            sum(line.startswith("worktree ") for line in worktrees.stdout.splitlines()),
+            1,
+        )
 
     def test_scoped_commit_prepares_metadata_from_staged_inputs(self) -> None:
         self.assertEqual(self.start(), 0)

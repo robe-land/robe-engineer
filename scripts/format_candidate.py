@@ -31,9 +31,13 @@ def scoped_python_files(paths: list[str]) -> list[Path]:
         ):
             raise ValueError(f"Invalid repository-relative path: {raw_path}")
 
-        selected = ROOT / relative
-        if selected.is_symlink():
-            raise ValueError(f"Cannot format a symbolic link: {raw_path}")
+        selected = ROOT
+        for part in relative.parts:
+            selected /= part
+            if selected.is_symlink():
+                raise ValueError(
+                    f"Cannot format a path through a symbolic link: {raw_path}"
+                )
         selected = selected.resolve(strict=True)
         try:
             selected.relative_to(root)

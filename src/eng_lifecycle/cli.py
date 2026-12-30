@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from uuid import uuid4
@@ -15,7 +16,7 @@ from pathlib import Path
 from typing import Sequence
 
 from .approval import read_json
-from .config import LifecycleConfig, LifecycleError, load_config
+from .config import Check, LifecycleConfig, LifecycleError, load_config
 from .evidence import (
     feature_storage_dir,
     run_command,
@@ -1044,25 +1045,41 @@ def cmd_commit(args: argparse.Namespace) -> int:
         raise LifecycleError("Unable to inspect staged changes")
     validate_staged_paths(root, dispositions)
 
-    gate_results = []
     staged_tree = run_git(root, ["write-tree"]).stdout.strip()
-    for check in checks:
-        result = run_command(root, check.argv)
-        gate_results.append(result)
-        if result["exit_code"] != 0:
-            print(
-                json_text(
-                    {
-                        "candidate_created": False,
-                        "failed_gate": "commit_gate",
-                        "failed_command": check.argv,
-                        "formatting_gate": formatting_results,
-                        "checks": gate_results,
-                    }
-                ),
-                file=sys.stderr,
-            )
-            raise LifecycleError(f"Commit gate failed: {' '.join(check.argv)}")
+    base_commit = head_commit(root)
+    gate_results, failed_command, snapshot_error = run_commit_checks(
+        root, base_commit, staged_tree, checks
+    )
+    if failed_command is not None:
+        print(
+            json_text(
+                {
+                    "candidate_created": False,
+                    "failed_gate": "commit_gate",
+                    "failed_command": failed_command,
+                    "formatting_gate": formatting_results,
+                    "checks": gate_results,
+                }
+            ),
+            file=sys.stderr,
+        )
+        raise LifecycleError(f"Commit gate failed: {' '.join(failed_command)}")
+    if snapshot_error is not None:
+        print(
+            json_text(
+                {
+                    "candidate_created": False,
+                    "failed_gate": "commit_gate_snapshot",
+                    "formatting_gate": formatting_results,
+                    "checks": gate_results,
+                    "error": snapshot_error,
+                }
+            ),
+            file=sys.stderr,
+        )
+        raise LifecycleError(snapshot_error)
+    if head_commit(root) != base_commit:
+        raise LifecycleError("The feature branch changed during commit verification")
     if run_git(root, ["write-tree"]).stdout.strip() != staged_tree:
         raise LifecycleError("Commit gate changed the staged snapshot")
 
@@ -1268,6 +1285,59 @@ def validate_architecture_review(
         if record.get(key) != value:
             raise LifecycleError(f"Architectural review does not match current {key}")
     return record
+
+
+def run_commit_checks(
+    root: Path,
+    base_commit: str,
+    staged_tree: str,
+    checks: list[Check],
+) -> tuple[list[dict[str, object]], list[str] | None, str | None]:
+    results: list[dict[str, object]] = []
+    failed_command = None
+    snapshot_error = None
+    with tempfile.TemporaryDirectory(prefix="eng-lifecycle-verify-") as temporary:
+        verification_root = Path(temporary) / "candidate"
+        run_git(
+            root,
+            ["worktree", "add", "--detach", str(verification_root), base_commit],
+        )
+        try:
+            run_git(
+                verification_root,
+                ["read-tree", "-m", "-u", base_commit, staged_tree],
+            )
+            for check in checks:
+                result = run_command(verification_root, check.argv)
+                results.append(result)
+                if result["exit_code"] != 0:
+                    failed_command = check.argv
+                    break
+                if (
+                    run_git(verification_root, ["write-tree"]).stdout.strip()
+                    != staged_tree
+                ):
+                    snapshot_error = (
+                        "Commit verification changed the verification snapshot index"
+                    )
+                    break
+                changed = run_git(verification_root, ["diff", "--quiet"], check=False)
+                if changed.returncode == 1:
+                    snapshot_error = (
+                        "Commit verification changed tracked files in its snapshot"
+                    )
+                    break
+                if changed.returncode != 0:
+                    snapshot_error = (
+                        "Unable to inspect tracked files in the verification snapshot"
+                    )
+                    break
+        finally:
+            run_git(
+                root,
+                ["worktree", "remove", "--force", str(verification_root)],
+            )
+    return results, failed_command, snapshot_error
 
 
 def cmd_review(args: argparse.Namespace) -> int:
