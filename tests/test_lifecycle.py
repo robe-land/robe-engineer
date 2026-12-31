@@ -1952,12 +1952,6 @@ print(json.dumps(report, sort_keys=True))
         )
 
     def test_formatter_rejects_symlinked_requested_ancestor(self) -> None:
-        self.assertEqual(self.start(), 0)
-        outside = self.base / "outside"
-        outside.mkdir()
-        victim = outside / "victim.py"
-        victim.write_text("unchanged\n", encoding="utf-8")
-        (self.repo / "linked").symlink_to(outside, target_is_directory=True)
         config_path = self.repo / ".github" / "lifecycle.json"
         config = json.loads(config_path.read_text(encoding="utf-8"))
         config["formatting_gate"] = {
@@ -1966,13 +1960,24 @@ print(json.dumps(report, sort_keys=True))
                     "python3",
                     "-c",
                     "from pathlib import Path; import sys; "
-                    "Path(sys.argv[1]).write_text('modified\\n')",
+                    "Path(sys.argv[1]).write_text('modified\\n'); "
+                    "Path('formatter-ran').touch()",
                 ]
             ]
         }
         config_path.write_text(
             json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
         )
+        run("git", "add", ".github/lifecycle.json", cwd=self.repo)
+        run("git", "commit", "-m", "Configure symlink formatter", cwd=self.repo)
+        run("git", "push", "origin", "develop", cwd=self.repo)
+        self.assertEqual(self.start(), 0)
+
+        outside = self.base / "outside"
+        outside.mkdir()
+        victim = outside / "victim.py"
+        victim.write_text("unchanged\n", encoding="utf-8")
+        (self.repo / "linked").symlink_to(outside, target_is_directory=True)
         checkpoint_result, _ = self.checkpoint(
             path_dispositions=(
                 {
@@ -1986,6 +1991,7 @@ print(json.dumps(report, sort_keys=True))
         )
         self.assertEqual(checkpoint_result, 0)
 
+        before = run("git", "rev-parse", "HEAD", cwd=self.repo).stdout
         error = io.StringIO()
         with redirect_stderr(error):
             result = main(
@@ -2002,13 +2008,22 @@ print(json.dumps(report, sort_keys=True))
 
         self.assertEqual(result, 2)
         self.assertIn("symbolic link", error.getvalue())
+        self.assertFalse((self.repo / "formatter-ran").exists())
         self.assertEqual(victim.read_text(encoding="utf-8"), "unchanged\n")
+        self.assertEqual(run("git", "rev-parse", "HEAD", cwd=self.repo).stdout, before)
+        self.assertEqual(
+            run(
+                "git", "diff", "--cached", "--quiet", check=False, cwd=self.repo
+            ).returncode,
+            0,
+        )
 
     def test_failed_worktree_cleanup_preserves_recovery_path(self) -> None:
         self.assertEqual(self.start(), 0)
         (self.repo / "feature.py").write_text("candidate\n", encoding="utf-8")
         checkpoint_result, _ = self.checkpoint()
         self.assertEqual(checkpoint_result, 0)
+        before = run("git", "rev-parse", "HEAD", cwd=self.repo).stdout
 
         original_run_git = run_git
 
@@ -2035,6 +2050,17 @@ print(json.dumps(report, sort_keys=True))
         self.assertEqual(result, 2)
         self.assertIn("injected cleanup failure", error.getvalue())
         self.assertIn("Recover with", error.getvalue())
+        self.assertEqual(run("git", "rev-parse", "HEAD", cwd=self.repo).stdout, before)
+        self.assertEqual(
+            run(
+                "git", "diff", "--cached", "--quiet", check=False, cwd=self.repo
+            ).returncode,
+            0,
+        )
+        self.assertEqual(
+            (self.repo / "feature.py").read_text(encoding="utf-8"), "candidate\n"
+        )
+        self.assertFalse((storage(self.repo, self.feature) / "commit.json").exists())
         recovery_path = Path(
             error.getvalue().split("preserved at ", 1)[1].split(".", 1)[0]
         )
@@ -2048,6 +2074,11 @@ print(json.dumps(report, sort_keys=True))
             ["worktree", "remove", "--force", str(recovery_path)],
         )
         shutil.rmtree(recovery_path.parent)
+        self.assertEqual(self.commit_paths("feature.py"), 0)
+        self.assertEqual(
+            run("git", "show", "HEAD:feature.py", cwd=self.repo).stdout,
+            "candidate\n",
+        )
 
     def test_formatting_failure_stops_before_staging_and_commit_checks(self) -> None:
         self.assertEqual(self.start(), 0)
