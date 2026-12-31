@@ -709,6 +709,11 @@ print(json.dumps(report, sort_keys=True))
                 json.dumps(
                     {key: value for key, value in original.items() if key != "feature"}
                 ).encode(),
+                json.dumps({**original, "feature": ""}).encode(),
+                json.dumps({**original, "feature": "   "}).encode(),
+                json.dumps(
+                    {**original, "feature": None, "coordinator_pid": "123"}
+                ).encode(),
                 json.dumps({**original, "coordinator_pid": "123"}).encode(),
                 json.dumps({**original, "execution_id": valid_id}).encode(),
                 json.dumps({**original, "repository": "/other"}).encode(),
@@ -737,6 +742,33 @@ print(json.dumps(report, sort_keys=True))
                         "invalid_running_record",
                     )
                     self.assertEqual(executions[valid_id]["classification"], "running")
+
+    def test_child_record_failure_drains_output_before_reporting_error(self) -> None:
+        script = (
+            "import sys\n"
+            "from pathlib import Path\n"
+            "from unittest.mock import patch\n"
+            "from eng_lifecycle.evidence import run_command\n"
+            "with patch('eng_lifecycle.evidence.observe_child', "
+            "side_effect=OSError('recording failed')):\n"
+            "    try:\n"
+            "        run_command(Path.cwd(), [sys.executable, '-c', "
+            "\"import sys; sys.stdout.write('x' * 1048576); "
+            "sys.stderr.write('y' * 1048576)\"])\n"
+            "    except OSError as error:\n"
+            "        print(error)\n"
+            "    else:\n"
+            "        raise AssertionError('monitoring failure was not reported')\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "recording failed")
 
     @unittest.skipUnless(os.name == "posix", "requires POSIX locks")
     def test_missing_execution_lock_is_reported_explicitly(self) -> None:

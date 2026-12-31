@@ -879,7 +879,8 @@ uninstrumented commands are not covered by this child observation. Inspect
 unfinished work before taking action; monitoring does not terminate
 processes, retry checks, confer readiness, or change the separate post-approval
 integration recovery rules. An interruption before the initial execution state
-is written cannot be reported.
+is written cannot be reported. If recording a child fails, the check's output
+is drained before the monitoring error is reported; the child is not terminated.
 
 There is no CLI command or API to list/search historical lifecycle records by
 lifecycle, work item, candidate, branch, or repository. Those fields are

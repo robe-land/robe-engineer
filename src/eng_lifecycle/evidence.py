@@ -195,13 +195,16 @@ def unfinished_executions(
                 }
             )
             continue
-        if isinstance(record, dict) and "feature" in record:
-            recorded_feature = record["feature"]
-            if (recorded_feature is None or isinstance(recorded_feature, str)) and (
-                recorded_feature != feature
+        if not valid_running_record(record, execution_id, repository):
+            recorded_feature = (
+                record.get("feature") if isinstance(record, dict) else None
+            )
+            if (
+                isinstance(recorded_feature, str)
+                and recorded_feature.strip()
+                and recorded_feature != feature
             ):
                 continue
-        if not valid_running_record(record, execution_id, repository):
             executions.append(
                 {
                     "execution_id": execution_id,
@@ -209,6 +212,8 @@ def unfinished_executions(
                     "error": f"Invalid lifecycle execution record: {path}",
                 }
             )
+            continue
+        if record["feature"] != feature:
             continue
         completed, completion_error = completion_event_status(
             events / path.name, record
@@ -295,8 +300,11 @@ def run_command(
         execution_error = str(error)
     else:
         with process:
-            observe_child(process.pid)
-            stdout, stderr = process.communicate()
+            try:
+                observe_child(process.pid)
+            finally:
+                # Drain pipes even if recording the child fails.
+                stdout, stderr = process.communicate()
             exit_code = process.returncode
             observe_child(None)
     result = {
