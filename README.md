@@ -248,11 +248,15 @@ eng-lifecycle commit --repo . --message "Implement validation" --path src/module
 ```
 
 When configured, `formatting_gate.commands` receive the requested commit paths
-as trailing arguments and run before staging. For example, install the pinned
+as trailing arguments and run before staging. The formatter is selected from
+the lifecycle configuration in the candidate (the current `HEAD` configuration
+unless `.github/lifecycle.json` is itself in the requested paths), not from
+uncommitted worktree-only policy changes. For example, install the pinned
 formatter used by this repository with
 `.venv/bin/python -m pip install -e ".[dev]"`.
-Requested paths that traverse symbolic links are rejected to keep formatting
-within the declared commit scope.
+The lifecycle CLI rejects requested paths containing symbolic links before
+invoking any configured formatter to keep formatting within the declared
+commit scope.
 Commit-gate commands execute from the temporary staged-candidate worktree and
 should make their toolchain dependencies available independently of ignored
 files in the active checkout.
@@ -409,12 +413,14 @@ checkout; the CLI does not create persistent feature-development worktrees.
 Scoped commit verification uses an ephemeral detached worktree only to execute
 checks and commit hooks against the staged candidate snapshot. It removes that
 verification worktree after success or failure and does not switch or replace
-the development checkout. `start` is for new work: it reuses a
-clean generated local-only branch when one is checked out. Otherwise, it
-requires a clean checkout of the configured base, fast-forwards it from
-`origin`, and creates a collision-resistant local-only branch automatically.
-It never stashes or switches directories to bypass a dirty checkout or
-unrelated branch.
+the development checkout. If Git cannot remove it, the CLI preserves its
+registered directory and reports the exact path and recovery command rather
+than deleting it and leaving stale worktree metadata. `start` is for new work:
+it reuses a clean generated local-only branch when one is checked out.
+Otherwise, it requires a clean checkout of the configured base, fast-forwards
+it from `origin`, and creates a collision-resistant local-only branch
+automatically. It never stashes or switches directories to bypass a dirty
+checkout or unrelated branch.
 
 `continue --repo . --feature <branch>` resumes work on the existing current
 feature branch, including when it tracks a remote and has uncommitted changes.

@@ -413,15 +413,17 @@ class LifecycleConfig:
         return canonical
 
 
-def load_config(root: Path) -> LifecycleConfig:
+def load_config(root: Path, content: str | None = None) -> LifecycleConfig:
     root = root.resolve()
     config_path = root / ".github" / "lifecycle.json"
-    if not config_path.is_file():
-        raise LifecycleError(
-            f"Missing repository lifecycle configuration: {config_path}"
-        )
+    if content is None:
+        if not config_path.is_file():
+            raise LifecycleError(
+                f"Missing repository lifecycle configuration: {config_path}"
+            )
+        content = config_path.read_text(encoding="utf-8")
     try:
-        raw = json.loads(config_path.read_text(encoding="utf-8"))
+        raw = json.loads(content)
     except json.JSONDecodeError as error:
         raise LifecycleError(f"Invalid JSON in {config_path}: {error}") from error
     if not isinstance(raw, dict):

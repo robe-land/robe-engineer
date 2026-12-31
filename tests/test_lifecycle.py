@@ -20,7 +20,7 @@ from eng_lifecycle.cli import (
 )
 from eng_lifecycle.config import LifecycleError, load_config
 from eng_lifecycle.evidence import sha256_bytes
-from eng_lifecycle.gitops import git_dir
+from eng_lifecycle.gitops import GitError, git_dir, run_git
 from eng_lifecycle.handoff import required_handoff_paths
 from eng_lifecycle.integration import approved_candidate
 from eng_lifecycle.workspace import workspace_audit
@@ -1880,6 +1880,174 @@ print(json.dumps(report, sort_keys=True))
         )
         self.assertEqual(record["formatting_gate"][0]["exit_code"], 0)
         self.assertEqual(record["commit_gate"][0]["exit_code"], 0)
+
+    def test_formatting_uses_candidate_policy_before_worktree_policy(self) -> None:
+        config_path = self.repo / ".github" / "lifecycle.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["formatting_gate"] = {
+            "commands": [["python3", "-c", "print('candidate formatter')"]]
+        }
+        config_path.write_text(
+            json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
+        )
+        run("git", "add", ".github/lifecycle.json", cwd=self.repo)
+        run("git", "commit", "-m", "Configure candidate formatter", cwd=self.repo)
+        run("git", "push", "origin", "develop", cwd=self.repo)
+        self.assertEqual(self.start(), 0)
+
+        config["formatting_gate"] = {
+            "commands": [
+                [
+                    "python3",
+                    "-c",
+                    "from pathlib import Path; "
+                    "Path('worktree-formatter-ran').touch(); "
+                    "print('worktree formatter')",
+                ]
+            ]
+        }
+        config_path.write_text(
+            json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
+        )
+        (self.repo / "feature.py").write_text("candidate\n", encoding="utf-8")
+        checkpoint_result, _ = self.checkpoint(
+            path_dispositions=(
+                {
+                    "worktree": str(self.repo.resolve()),
+                    "path": ".github/lifecycle.json",
+                    "task": "test-feature",
+                    "disposition": "preserve",
+                    "reason": "Preserve worktree-only formatting policy",
+                },
+            )
+        )
+        self.assertEqual(checkpoint_result, 0)
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            result = main(
+                [
+                    "commit",
+                    "--repo",
+                    str(self.repo),
+                    "--message",
+                    "Add feature",
+                    "--path",
+                    "feature.py",
+                ]
+            )
+
+        self.assertEqual(result, 0)
+        record = json.loads(output.getvalue())
+        self.assertIn("candidate formatter", record["formatting_gate"][0]["stdout"])
+        self.assertFalse((self.repo / "worktree-formatter-ran").exists())
+        self.assertEqual(
+            run("git", "show", "HEAD:.github/lifecycle.json", cwd=self.repo).stdout,
+            run(
+                "git",
+                "show",
+                "origin/develop:.github/lifecycle.json",
+                cwd=self.repo,
+            ).stdout,
+        )
+
+    def test_formatter_rejects_symlinked_requested_ancestor(self) -> None:
+        self.assertEqual(self.start(), 0)
+        outside = self.base / "outside"
+        outside.mkdir()
+        victim = outside / "victim.py"
+        victim.write_text("unchanged\n", encoding="utf-8")
+        (self.repo / "linked").symlink_to(outside, target_is_directory=True)
+        config_path = self.repo / ".github" / "lifecycle.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["formatting_gate"] = {
+            "commands": [
+                [
+                    "python3",
+                    "-c",
+                    "from pathlib import Path; import sys; "
+                    "Path(sys.argv[1]).write_text('modified\\n')",
+                ]
+            ]
+        }
+        config_path.write_text(
+            json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
+        )
+        checkpoint_result, _ = self.checkpoint(
+            path_dispositions=(
+                {
+                    "worktree": str(self.repo.resolve()),
+                    "path": "linked",
+                    "task": "test-feature",
+                    "disposition": "include",
+                    "reason": "Exercise symlinked formatter scope rejection",
+                },
+            )
+        )
+        self.assertEqual(checkpoint_result, 0)
+
+        error = io.StringIO()
+        with redirect_stderr(error):
+            result = main(
+                [
+                    "commit",
+                    "--repo",
+                    str(self.repo),
+                    "--message",
+                    "Add feature",
+                    "--path",
+                    "linked/victim.py",
+                ]
+            )
+
+        self.assertEqual(result, 2)
+        self.assertIn("symbolic link", error.getvalue())
+        self.assertEqual(victim.read_text(encoding="utf-8"), "unchanged\n")
+
+    def test_failed_worktree_cleanup_preserves_recovery_path(self) -> None:
+        self.assertEqual(self.start(), 0)
+        (self.repo / "feature.py").write_text("candidate\n", encoding="utf-8")
+        checkpoint_result, _ = self.checkpoint()
+        self.assertEqual(checkpoint_result, 0)
+
+        original_run_git = run_git
+
+        def fail_worktree_remove(root: Path, arguments: list[str], **kwargs):
+            if arguments[:2] == ["worktree", "remove"]:
+                raise GitError("injected cleanup failure")
+            return original_run_git(root, arguments, **kwargs)
+
+        error = io.StringIO()
+        with patch("eng_lifecycle.cli.run_git", side_effect=fail_worktree_remove):
+            with redirect_stderr(error):
+                result = main(
+                    [
+                        "commit",
+                        "--repo",
+                        str(self.repo),
+                        "--message",
+                        "Add feature",
+                        "--path",
+                        "feature.py",
+                    ]
+                )
+
+        self.assertEqual(result, 2)
+        self.assertIn("injected cleanup failure", error.getvalue())
+        self.assertIn("Recover with", error.getvalue())
+        recovery_path = Path(
+            error.getvalue().split("preserved at ", 1)[1].split(".", 1)[0]
+        )
+        self.assertTrue(recovery_path.is_dir())
+        self.assertIn(
+            str(recovery_path),
+            run("git", "worktree", "list", "--porcelain", cwd=self.repo).stdout,
+        )
+        original_run_git(
+            self.repo,
+            ["worktree", "remove", "--force", str(recovery_path)],
+        )
+        shutil.rmtree(recovery_path.parent)
 
     def test_formatting_failure_stops_before_staging_and_commit_checks(self) -> None:
         self.assertEqual(self.start(), 0)

@@ -1003,15 +1003,12 @@ def cmd_commit(args: argparse.Namespace) -> int:
         raise LifecycleError("At least one --path is required")
     _, checkpoint, handoff = validate_current_handoff(root, config, branch)
     dispositions = validate_stored_dispositions(checkpoint["path_dispositions"])
-    formatting_checks = (
-        config.gate_commands("formatting_gate")
-        if "formatting_gate" in config.raw
-        else []
-    )
     existing = run_git(root, ["diff", "--cached", "--quiet"], check=False)
     if existing.returncode != 0:
         raise LifecycleError("Refusing scoped commit with existing staged changes")
     validate_commit_scope(root, args.paths, dispositions)
+    validate_formatting_scope(root, args.paths)
+    formatting_checks = candidate_formatting_checks(root, args.paths)
     formatting_results = []
     for check in formatting_checks:
         result = run_command(root, [*check.argv, *args.paths])
@@ -1321,6 +1318,35 @@ def validate_architecture_review(
     return record
 
 
+def validate_formatting_scope(root: Path, paths: list[str]) -> None:
+    for path in paths:
+        selected = root
+        for component in Path(path).parts:
+            selected /= component
+            if selected.is_symlink():
+                raise LifecycleError(
+                    f"Refusing to format a path through a symbolic link: {path}"
+                )
+
+
+def candidate_formatting_checks(root: Path, paths: list[str]) -> list[Check]:
+    config_path = Path(".github/lifecycle.json")
+    config_is_in_candidate = any(
+        config_path == Path(path) or config_path.is_relative_to(Path(path))
+        for path in paths
+    )
+    if config_is_in_candidate:
+        candidate_config = load_config(root)
+    else:
+        content = run_git(root, ["show", "HEAD:.github/lifecycle.json"]).stdout
+        candidate_config = load_config(root, content=content)
+    return (
+        candidate_config.gate_commands("formatting_gate")
+        if "formatting_gate" in candidate_config.raw
+        else []
+    )
+
+
 def run_commit_checks(
     root: Path,
     base_commit: str,
@@ -1342,128 +1368,148 @@ def run_commit_checks(
     candidate_commit = None
     policy_sha256 = None
     commit_hook = None
-    with tempfile.TemporaryDirectory(prefix="eng-lifecycle-verify-") as temporary:
-        verification_root = Path(temporary) / "candidate"
+    temporary_root = Path(tempfile.mkdtemp(prefix="eng-lifecycle-verify-"))
+    verification_root = temporary_root / "candidate"
+    try:
         run_git(
             root,
             ["worktree", "add", "--detach", str(verification_root), base_commit],
         )
+    except GitError:
+        shutil.rmtree(temporary_root)
+        raise
+    worktree_registered = True
+    try:
+        run_git(
+            verification_root,
+            ["read-tree", "-m", "-u", base_commit, staged_tree],
+        )
         try:
-            run_git(
-                verification_root,
-                ["read-tree", "-m", "-u", base_commit, staged_tree],
+            candidate_config = load_config(verification_root)
+        except LifecycleError as error:
+            snapshot_error = (
+                f"Unable to load lifecycle policy from candidate snapshot: {error}"
             )
-            try:
-                candidate_config = load_config(verification_root)
-            except LifecycleError as error:
+            candidate_config = None
+        if candidate_config is not None:
+            candidate_formatting_checks = (
+                candidate_config.gate_commands("formatting_gate")
+                if "formatting_gate" in candidate_config.raw
+                else []
+            )
+            if [(check.argv, check.authorization) for check in formatting_checks] != [
+                (check.argv, check.authorization)
+                for check in candidate_formatting_checks
+            ]:
                 snapshot_error = (
-                    f"Unable to load lifecycle policy from candidate snapshot: {error}"
+                    "Formatting gate configuration differs from the candidate policy"
                 )
-                candidate_config = None
-            if candidate_config is not None:
-                candidate_formatting_checks = (
-                    candidate_config.gate_commands("formatting_gate")
-                    if "formatting_gate" in candidate_config.raw
-                    else []
+            checks = candidate_config.gate_commands("commit_gate")
+            missing_authorizations = sorted(
+                {
+                    check.authorization
+                    for check in checks
+                    if check.authorization and check.authorization not in authorized
+                }
+            )
+            if missing_authorizations:
+                snapshot_error = "Commit gate requires authorization: " + ", ".join(
+                    missing_authorizations
                 )
-                if [
-                    (check.argv, check.authorization) for check in formatting_checks
-                ] != [
-                    (check.argv, check.authorization)
-                    for check in candidate_formatting_checks
-                ]:
-                    snapshot_error = "Formatting gate configuration differs from the candidate policy"
-                checks = candidate_config.gate_commands("commit_gate")
-                missing_authorizations = sorted(
-                    {
-                        check.authorization
-                        for check in checks
-                        if check.authorization and check.authorization not in authorized
-                    }
-                )
-                if missing_authorizations:
-                    snapshot_error = "Commit gate requires authorization: " + ", ".join(
-                        missing_authorizations
+            policy_sha256 = sha256_bytes(candidate_config.policy_bytes())
+            if snapshot_error is None:
+                for check in checks:
+                    result = run_command(verification_root, check.argv)
+                    results.append(result)
+                    if result["exit_code"] != 0:
+                        failed_command = check.argv
+                        break
+                    if head_commit(verification_root) != base_commit:
+                        snapshot_error = "Commit verification changed the snapshot HEAD"
+                        break
+                    if (
+                        run_git(verification_root, ["write-tree"]).stdout.strip()
+                        != staged_tree
+                    ):
+                        snapshot_error = "Commit verification changed the verification snapshot index"
+                        break
+                    changed = run_git(
+                        verification_root, ["diff", "--quiet"], check=False
                     )
-                policy_sha256 = sha256_bytes(candidate_config.policy_bytes())
+                    if changed.returncode == 1:
+                        snapshot_error = (
+                            "Commit verification changed tracked files in its snapshot"
+                        )
+                        break
+                    if changed.returncode != 0:
+                        snapshot_error = "Unable to inspect tracked files in the verification snapshot"
+                        break
+            if snapshot_error is None and failed_command is None:
+                hook_command = ["git"]
+                hooks_path = run_git(
+                    root,
+                    ["config", "--path", "--get", "core.hooksPath"],
+                    check=False,
+                )
+                if hooks_path.returncode == 0:
+                    configured_path = Path(hooks_path.stdout.rstrip("\n"))
+                    if not configured_path.is_absolute():
+                        candidate_path = verification_root / configured_path
+                        configured_path = (
+                            candidate_path
+                            if candidate_path.exists()
+                            else root / configured_path
+                        )
+                    hook_command.extend(
+                        ["-c", f"core.hooksPath={configured_path.resolve()}"]
+                    )
+                elif hooks_path.returncode != 1:
+                    snapshot_error = "Unable to resolve configured Git hooks path"
                 if snapshot_error is None:
-                    for check in checks:
-                        result = run_command(verification_root, check.argv)
-                        results.append(result)
-                        if result["exit_code"] != 0:
-                            failed_command = check.argv
-                            break
-                        if head_commit(verification_root) != base_commit:
-                            snapshot_error = (
-                                "Commit verification changed the snapshot HEAD"
-                            )
-                            break
-                        if (
-                            run_git(verification_root, ["write-tree"]).stdout.strip()
-                            != staged_tree
-                        ):
-                            snapshot_error = "Commit verification changed the verification snapshot index"
-                            break
-                        changed = run_git(
-                            verification_root, ["diff", "--quiet"], check=False
-                        )
-                        if changed.returncode == 1:
-                            snapshot_error = "Commit verification changed tracked files in its snapshot"
-                            break
-                        if changed.returncode != 0:
-                            snapshot_error = "Unable to inspect tracked files in the verification snapshot"
-                            break
-                if snapshot_error is None and failed_command is None:
-                    hook_command = ["git"]
-                    hooks_path = run_git(
-                        root,
-                        ["config", "--path", "--get", "core.hooksPath"],
-                        check=False,
+                    hook_command.extend(
+                        [
+                            "commit",
+                            "-m",
+                            message,
+                            "-m",
+                            "Co-authored-by: Copilot "
+                            "<223556219+Copilot@users.noreply.github.com>",
+                        ]
                     )
-                    if hooks_path.returncode == 0:
-                        configured_path = Path(hooks_path.stdout.rstrip("\n"))
-                        if not configured_path.is_absolute():
-                            candidate_path = verification_root / configured_path
-                            configured_path = (
-                                candidate_path
-                                if candidate_path.exists()
-                                else root / configured_path
-                            )
-                        hook_command.extend(
-                            ["-c", f"core.hooksPath={configured_path.resolve()}"]
-                        )
-                    elif hooks_path.returncode != 1:
-                        snapshot_error = "Unable to resolve configured Git hooks path"
-                    if snapshot_error is None:
-                        hook_command.extend(
-                            [
-                                "commit",
-                                "-m",
-                                message,
-                                "-m",
-                                "Co-authored-by: Copilot "
-                                "<223556219+Copilot@users.noreply.github.com>",
-                            ]
-                        )
-                        commit_hook = run_command(verification_root, hook_command)
-                        if commit_hook["exit_code"] != 0:
+                    commit_hook = run_command(verification_root, hook_command)
+                    if commit_hook["exit_code"] != 0:
+                        snapshot_error = "Git commit hook failed in candidate snapshot"
+                    else:
+                        candidate_commit = head_commit(verification_root)
+                        parent = run_git(
+                            verification_root, ["rev-parse", "HEAD^"]
+                        ).stdout.strip()
+                        if parent != base_commit:
                             snapshot_error = (
-                                "Git commit hook failed in candidate snapshot"
+                                "Temporary candidate does not have the expected base"
                             )
-                        else:
-                            candidate_commit = head_commit(verification_root)
-                            parent = run_git(
-                                verification_root, ["rev-parse", "HEAD^"]
-                            ).stdout.strip()
-                            if parent != base_commit:
-                                snapshot_error = "Temporary candidate does not have the expected base"
-                            elif candidate_tree(verification_root) != staged_tree:
-                                snapshot_error = "Git commit hooks changed the verified candidate snapshot"
-        finally:
+                        elif candidate_tree(verification_root) != staged_tree:
+                            snapshot_error = "Git commit hooks changed the verified candidate snapshot"
+    finally:
+        try:
             run_git(
                 root,
                 ["worktree", "remove", "--force", str(verification_root)],
             )
+        except (GitError, LifecycleError) as error:
+            raise LifecycleError(
+                "Verification worktree cleanup failed; preserved at "
+                f"{verification_root}. Recover with `git worktree remove "
+                f"--force {verification_root}` after resolving the cleanup "
+                f"error: {error}"
+            ) from error
+        try:
+            shutil.rmtree(temporary_root)
+        except OSError as error:
+            raise LifecycleError(
+                "Unable to remove temporary verification directory "
+                f"{temporary_root}: {error}"
+            ) from error
     return (
         results,
         failed_command,
