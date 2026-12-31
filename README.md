@@ -334,8 +334,9 @@ user-controlled `ENG_OBSERVABILITY_SCAN_LOCAL_SESSIONS=1` environment variable.
 The latter scans owner-controlled local session directories, including sessions
 unrelated to the repository; obtain the user's approval before enabling it. Discovered
 sessions are not associated with a repository or Work Item. Explicit
-environment associations are not independently verified as Work Item
-ownership. The best-effort Copilot adapter reads local `events.jsonl`; it is
+environment associations are retained as unverified, including when scanning
+is enabled; they do not establish Work Item ownership. The best-effort Copilot
+adapter reads local `events.jsonl`; it is
 not a supported provider contract. Active, interrupted, malformed, rotated,
 inaccessible, or unsupported sources can be incomplete. Subsequent lifecycle
 invocations resume collection from a cursor; repeated events are not duplicated.
@@ -346,13 +347,55 @@ before preservation to support deduplication without storing their full values.
 Path hashes and identifiers can themselves be sensitive. Agent, skill and file
 observations do not prove application, conformance, or effectiveness.
 
+For the Copilot harness, an optional session hook can enqueue collection when a
+session starts, resumes, or ends, independently of lifecycle commands. Set
+`ENG_OBSERVABILITY_SESSION_HOOK=1` in the host environment and install this
+configuration as `.github/hooks/observability.json` only in a trusted, opted-in
+repository, substituting the path to its installed Python environment:
+
+```json
+{
+  "version": 1,
+  "hooks": {
+    "SessionStart": [
+      {"type": "command", "command": "./.venv/bin/python -m eng_lifecycle.copilot_hook", "timeoutSec": 2}
+    ],
+    "SessionEnd": [
+      {"type": "command", "command": "./.venv/bin/python -m eng_lifecycle.copilot_hook", "timeoutSec": 2}
+    ]
+  }
+}
+```
+
+The adapter retains only the hook's session ID, timestamp, event, and
+documented start/end reason; prompts and messages are not retained. The
+reported working directory identifies the host's repository context, not a
+Work Item or necessarily the repository being changed. Hook-reported
+associations are unverified. Support is harness-dependent and must be tested
+in a new session; it is not established by this configuration alone. Hooks
+cannot guarantee final collection after an abrupt host crash or without a later
+eligible session. A queued hook request requires the opt-in still present in
+the environment of the worker processing it.
+
 Each boundary submits a durable local request and starts an on-demand worker
 when needed. Collection can continue after the lifecycle command returns.
-Requests are kept for retry after interruption or collection failures; a later
-boundary restarts a stopped worker. Pending requests include local repository
-paths and are protected in the private store. The worker can use local CPU and
-I/O while it drains work. A failure or source problem is reported as incomplete
-and never substitutes for the lifecycle's own evidence.
+Each worker handles at most four requests and inspects at most 128 queue entries
+per request lookup. New requests and failed-request retries use separate
+directories and are selected in alternating order; failures remain durable for
+retry. A worker exits with any remaining backlog, which a later boundary resumes.
+Each collection has a two-second budget, processes lifecycle sources through a
+rotating 16-shard cursor with per-source version markers, and preserves
+incomplete status for later collection.
+Opted-in local-session scanning advances one resumable session slice per request.
+Pending requests include local repository paths and are protected in the private
+store. The worker can use local CPU and I/O while it drains work. A failure or
+source problem is reported as incomplete and never substitutes for the
+lifecycle's own evidence.
+Before retrying a scan, the worker rechecks the repository setting and the
+user opt-in inherited at worker launch; removing either prevents a later worker
+from running an earlier queued scan. Repository permission is also rechecked
+between session chunks. Environment changes do not propagate to an already-running
+process; disable the repository setting to stop its subsequent scan chunks.
 `eng-lifecycle observability-summary --repo .` summarizes the local store across
 repositories, pending requests, worker diagnostics, and ambiguous revisions.
 Unexpected worker errors are written to the private `worker.log`. Token

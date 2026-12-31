@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 from collections import Counter, defaultdict
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,7 @@ _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 _VALUE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_. /:+-]{0,255}$")
 _TASK = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$")
 _SESSION_CHUNK_SIZE = 256 * 1024
+_LIFECYCLE_SHARDS = 16
 _LIFECYCLE_FIELDS = (
     "schema",
     "event_id",
@@ -246,12 +248,11 @@ def _lifecycle_record(
     }
 
 
-def _lifecycle_paths(git_directory: Path, feature: str | None) -> list[Path]:
-    paths: list[Path] = []
+def _lifecycle_paths(git_directory: Path, feature: str | None) -> Iterator[Path]:
     for name in ("engineering-lifecycle-events", "engineering-lifecycle-running"):
         directory = git_directory / name
         if directory.is_dir():
-            paths.extend(directory.glob("*.json"))
+            yield from directory.glob("*.json")
     if feature:
         directory = feature_storage_dir(git_directory, feature)
         for name in (
@@ -264,12 +265,29 @@ def _lifecycle_paths(git_directory: Path, feature: str | None) -> list[Path]:
         ):
             path = directory / name
             if path.exists():
-                paths.append(path)
+                yield path
         for name in ("checkpoints", "focused-verification", "integration-events"):
             child = directory / name
             if child.is_dir():
-                paths.extend(child.rglob("*.json"))
-    return sorted(paths, key=lambda path: path.stat().st_mtime_ns, reverse=True)
+                yield from child.rglob("*.json")
+
+
+def _lifecycle_marker(
+    path: Path, git_directory: Path, cursors: Path, repository_id: str
+) -> Path:
+    info = path.lstat()
+    source_id = _digest(str(path.relative_to(git_directory)).encode())
+    fingerprint = _digest(
+        _encoded(
+            {
+                "device": info.st_dev,
+                "inode": info.st_ino,
+                "size": info.st_size,
+                "modified_ns": info.st_mtime_ns,
+            }
+        )
+    )
+    return cursors / f"lifecycle-source-{repository_id}-{source_id}-{fingerprint}.json"
 
 
 def _read_cursor(path: Path) -> dict[str, Any]:
@@ -303,12 +321,21 @@ def _next_local_session(cursors: Path) -> str | None:
     last = cursor.get("last", "")
     if not isinstance(last, str):
         raise TypeError("invalid local session discovery cursor")
-    candidates = sorted(
-        entry.name for entry in session_root.iterdir() if _UUID.fullmatch(entry.name)
-    )
-    if not candidates:
+    selected = None
+    wrapped = None
+    with os.scandir(session_root) as entries:
+        for entry in entries:
+            if not _UUID.fullmatch(entry.name) or not entry.is_dir(
+                follow_symlinks=False
+            ):
+                continue
+            if wrapped is None or entry.name < wrapped:
+                wrapped = entry.name
+            if entry.name > last and (selected is None or entry.name < selected):
+                selected = entry.name
+    selected = selected or wrapped
+    if selected is None:
         return None
-    selected = next((name for name in candidates if name > last), candidates[0])
     _atomic_file(cursor_path, _encoded({"schema": 1, "last": selected}), replace=True)
     return selected
 
@@ -327,6 +354,21 @@ def _extend_session_hash(
             tail_length = 0
             hasher = hashlib.sha256()
     return hasher, tail_length
+
+
+def _extend_gap_hash(
+    hasher: Any, chain: bytes, length: int, data: bytes
+) -> tuple[Any, bytes, int]:
+    remaining = memoryview(data)
+    while remaining:
+        size = min(_SESSION_CHUNK_SIZE - length % _SESSION_CHUNK_SIZE, len(remaining))
+        hasher.update(remaining[:size])
+        length += size
+        remaining = remaining[size:]
+        if length % _SESSION_CHUNK_SIZE == 0:
+            chain = hashlib.sha256(chain + hasher.digest()).digest()
+            hasher = hashlib.sha256()
+    return hasher, chain, length
 
 
 def _session_gap(
@@ -417,46 +459,70 @@ def _session_records(
             verification_index = 0
             tail_length = 0
             hasher = hashlib.sha256()
+        gap = cursor.get("oversized_gap") if offset else None
+        gap_hasher = hashlib.sha256()
+        gap_chain = bytes(32)
+        gap_length = 0
+        gap_start = 0
+        if gap is not None:
+            if (
+                not isinstance(gap, dict)
+                or type(gap.get("start")) is not int
+                or type(gap.get("length")) is not int
+                or not isinstance(gap.get("chain"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", gap["chain"])
+                or gap["start"] < 0
+                or gap["length"] <= 0
+                or gap["start"] + gap["length"] != offset
+            ):
+                raise ValueError("invalid oversized session gap cursor")
+            gap_start = gap["start"]
+            gap_length = gap["length"]
+            gap_chain = bytes.fromhex(gap["chain"])
+            gap_tail_length = gap_length % _SESSION_CHUNK_SIZE
+            file.seek(offset - gap_tail_length)
+            gap_tail = file.read(gap_tail_length)
+            if len(gap_tail) != gap_tail_length:
+                raise OSError("session source changed while validating gap cursor")
+            gap_hasher = hashlib.sha256(gap_tail)
+            if gap.get("tail_digest") != gap_hasher.hexdigest():
+                offset = 0
+                chunks = []
+                verification_index = 0
+                tail_length = 0
+                hasher = hashlib.sha256()
+                gap = None
         file.seek(offset)
         while time.monotonic() < deadline and offset < info.st_size:
             position = file.tell()
-            line = file.readline(4 * 1024 * 1024 + 1)
+            line = file.readline(
+                _SESSION_CHUNK_SIZE if gap is not None else 4 * 1024 * 1024 + 1
+            )
             if not line:
                 break
-            if len(line) > 4 * 1024 * 1024:
-                gap_hasher = hashlib.sha256()
-                next_hasher = hasher.copy()
-                next_chunks = chunks.copy()
-                next_tail_length = tail_length
-                gap_length = 0
-                while True:
-                    gap_hasher.update(line)
-                    gap_length += len(line)
-                    next_hasher, next_tail_length = _extend_session_hash(
-                        next_hasher, next_chunks, next_tail_length, line
-                    )
-                    if line.endswith(b"\n"):
-                        break
-                    if time.monotonic() >= deadline:
-                        file.seek(position)
-                        break
-                    line = file.readline(_SESSION_CHUNK_SIZE)
-                    if not line:
-                        file.seek(position)
-                        break
-                if not line or not line.endswith(b"\n"):
-                    break
-                _session_gap(
-                    records,
-                    session_id,
-                    position,
-                    gap_length,
-                    gap_hasher.hexdigest(),
-                    "oversized",
+            if gap is not None or len(line) > 4 * 1024 * 1024:
+                if gap is None:
+                    gap = {}
+                    gap_start = position
+                    gap_length = 0
+                    gap_chain = bytes(32)
+                    gap_hasher = hashlib.sha256()
+                gap_hasher, gap_chain, gap_length = _extend_gap_hash(
+                    gap_hasher, gap_chain, gap_length, line
                 )
-                hasher, chunks, tail_length = next_hasher, next_chunks, next_tail_length
+                hasher, tail_length = _extend_session_hash(
+                    hasher, chunks, tail_length, line
+                )
                 offset = file.tell()
-                gaps += 1
+                if line.endswith(b"\n"):
+                    digest = _digest(
+                        gap_chain + gap_hasher.digest() + gap_length.to_bytes(16, "big")
+                    )
+                    _session_gap(
+                        records, session_id, gap_start, gap_length, digest, "oversized"
+                    )
+                    gap = None
+                    gaps += 1
                 continue
             if not line.endswith(b"\n"):
                 file.seek(position)
@@ -464,7 +530,7 @@ def _session_records(
             try:
                 event = json.loads(line)
                 observation = normalize_copilot_event(event, session_id)
-            except (ValueError, TypeError, UnicodeError) as error:
+            except (ValueError, TypeError, UnicodeError, RecursionError) as error:
                 _session_gap(
                     records,
                     session_id,
@@ -500,9 +566,19 @@ def _session_records(
             "tail_digest": hasher.hexdigest(),
             "verification_index": verification_index,
             "offset": offset,
+            "oversized_gap": (
+                {
+                    "start": gap_start,
+                    "length": gap_length,
+                    "chain": gap_chain.hex(),
+                    "tail_digest": gap_hasher.hexdigest(),
+                }
+                if gap is not None
+                else None
+            ),
         }
         _atomic_file(cursor_path, _encoded(cursor), replace=True)
-        return offset >= info.st_size, count, gaps
+        return offset >= info.st_size and gap is None, count, gaps
 
 
 def collect(
@@ -536,7 +612,7 @@ def collect(
         repository_id = _digest(str(repo.resolve()).encode())
         session_id = os.environ.get("ENG_OBSERVABILITY_SESSION_ID")
         selected_session = session_id
-        if scan_local_sessions:
+        if scan_local_sessions and not session_id:
             try:
                 selected_session = _next_local_session(cursors)
             except (OSError, ValueError, TypeError, UnicodeError) as error:
@@ -570,48 +646,93 @@ def collect(
                 json.JSONDecodeError,
             ) as error:
                 warnings.append(f"session source unavailable: {type(error).__name__}")
-        paths = _lifecycle_paths(git_directory, feature)
-        priority = paths[:10]
-        history = sorted(
-            (
-                (_digest(str(path.relative_to(git_directory)).encode()), path)
-                for path in paths
-            ),
-            key=lambda item: item[0],
-        )
-        history_cursor_path = cursors / f"lifecycle-{repository_id}.json"
-        history_cursor = _read_cursor(history_cursor_path)
-        last = history_cursor.get("last", "")
-        if not isinstance(last, str):
-            raise TypeError("invalid lifecycle collection cursor")
-        pending = [(key, path) for key, path in history if key > last]
-        pending_paths = [(None, path) for path in priority] + pending
+        priority: list[Path] = []
+        if re.fullmatch(r"[0-9a-f]{32}", execution_id):
+            execution_event = (
+                git_directory / "engineering-lifecycle-events" / f"{execution_id}.json"
+            )
+            if execution_event.exists():
+                priority.append(execution_event)
+        if feature:
+            feature_directory = feature_storage_dir(git_directory, feature)
+            for name in (
+                "commit.json",
+                "evidence.json",
+                "architecture-review.json",
+                "approval.json",
+                "integration-state.json",
+                "integration-evidence.json",
+            ):
+                path = feature_directory / name
+                if path.exists():
+                    priority.append(path)
+        priority_sources = {str(path) for path in priority}
+
+        def capture_lifecycle(path: Path) -> None:
+            try:
+                marker = _lifecycle_marker(path, git_directory, cursors, repository_id)
+                if marker.exists():
+                    _private_file(marker)
+                    return
+                try:
+                    _write_record(
+                        records,
+                        _lifecycle_record(path, git_directory, repository_id),
+                    )
+                except (
+                    OSError,
+                    ValueError,
+                    UnicodeError,
+                    RecursionError,
+                    json.JSONDecodeError,
+                ) as error:
+                    warnings.append(
+                        f"lifecycle source unavailable: {type(error).__name__}"
+                    )
+                _atomic_file(
+                    marker,
+                    _encoded({"schema": 1, "source_id": marker.stem}),
+                    replace=False,
+                )
+            except (OSError, ValueError, TypeError, UnicodeError) as error:
+                warnings.append(f"lifecycle source unavailable: {type(error).__name__}")
+
+        for path in priority:
+            if time.monotonic() >= deadline:
+                warnings.append("recent lifecycle collection incomplete")
+                break
+            capture_lifecycle(path)
+
+        shard_cursor_path = cursors / f"lifecycle-shard-{repository_id}.json"
+        shard_cursor = _read_cursor(shard_cursor_path)
+        shard = shard_cursor.get("shard", 0)
+        if type(shard) is not int or not 0 <= shard < _LIFECYCLE_SHARDS:
+            raise TypeError("invalid lifecycle shard cursor")
         incomplete = False
-        skipped_priority = False
-        for index, (key, path) in enumerate(pending_paths):
+        source_count = 0
+        for path in _lifecycle_paths(git_directory, feature):
             if time.monotonic() >= deadline:
                 warnings.append(
-                    f"lifecycle collection incomplete ({index}/{len(pending_paths)} sources)"
+                    f"lifecycle collection incomplete ({source_count} sources in shard {shard})"
                 )
                 incomplete = True
                 break
-            if key is None and time.monotonic() >= started + seconds * 0.75:
-                skipped_priority = True
+            if str(path) in priority_sources:
                 continue
-            try:
-                _write_record(
-                    records, _lifecycle_record(path, git_directory, repository_id)
-                )
-            except (OSError, ValueError, UnicodeError, json.JSONDecodeError) as error:
-                warnings.append(f"lifecycle source unavailable: {type(error).__name__}")
-            if key is not None:
-                last = key
-        if not incomplete:
-            last = ""
-        if skipped_priority:
-            warnings.append("recent lifecycle collection incomplete")
+            key = _digest(str(path.relative_to(git_directory)).encode())
+            if int(key[0], 16) != shard:
+                continue
+            capture_lifecycle(path)
+            source_count += 1
         _atomic_file(
-            history_cursor_path, _encoded({"schema": 1, "last": last}), replace=True
+            shard_cursor_path,
+            _encoded(
+                {
+                    "schema": 1,
+                    "shard": (shard if incomplete else (shard + 1) % _LIFECYCLE_SHARDS),
+                }
+            ),
+            replace=True,
         )
         _write_record(
             records,
@@ -626,15 +747,11 @@ def collect(
                     "boundary": boundary,
                     "feature": feature,
                     "session_id": session_id
-                    if not scan_local_sessions
-                    and session_id
-                    and _UUID.fullmatch(session_id)
+                    if session_id and _UUID.fullmatch(session_id)
                     else None,
                     "session_association": (
-                        "explicit-environment"
-                        if not scan_local_sessions
-                        and session_id
-                        and _UUID.fullmatch(session_id)
+                        "explicit-environment-unverified"
+                        if session_id and _UUID.fullmatch(session_id)
                         else "unavailable"
                     ),
                     "warnings": warnings,
@@ -747,13 +864,14 @@ def summary() -> dict[str, Any]:
                 value = fields.get(name)
                 if type(value) is int and value >= 0:
                     token_totals[name] += value
-    pending = root / "pending"
     pending_count = 0
-    if pending.exists():
-        _private_directory(pending)
-        for path in pending.glob("*.json"):
-            _private_file(path)
-            pending_count += 1
+    for queue_name in ("pending", "retry"):
+        pending = root / queue_name
+        if pending.exists():
+            _private_directory(pending)
+            for path in pending.glob("*.json"):
+                _private_file(path)
+                pending_count += 1
     worker_log = root / "worker.log"
     worker_log_bytes = 0
     if worker_log.exists():

@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stderr
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -253,7 +254,7 @@ class ObservabilityTest(unittest.TestCase):
         (other_dir / "events.jsonl").write_text(
             json.dumps(event("session.start", "start-b", {"sessionId": other})) + "\n"
         )
-        with patch.dict(os.environ, {"ENG_OBSERVABILITY_SESSION_ID": SESSION}):
+        with patch.dict(os.environ, {"ENG_OBSERVABILITY_SESSION_ID": ""}):
             collect(self.repo, self.git, None, "scan-1", "after", 60, True)
             collect(self.repo, self.git, None, "scan-2", "after", 60, True)
         records = [
@@ -275,6 +276,28 @@ class ObservabilityTest(unittest.TestCase):
                 item["fields"]["session_association"] == "unavailable"
                 for item in collections
             )
+        )
+
+    def test_explicit_session_is_preserved_when_scanning_is_enabled(self) -> None:
+        other = "22345678-1234-4234-8234-123456789abc"
+        self.write_events([event("session.start", "start-a", {"sessionId": SESSION})])
+        other_dir = self.session.parent / other
+        other_dir.mkdir()
+        (other_dir / "events.jsonl").write_text(
+            json.dumps(event("session.start", "start-b", {"sessionId": other})) + "\n"
+        )
+        collect(self.repo, self.git, None, "explicit-scan", "after", 60, True)
+        records = [
+            json.loads(path.read_text())
+            for path in (store_root() / "records").glob("*.json")
+        ]
+        session = next(item for item in records if item.get("kind") == "session.start")
+        self.assertEqual(session["source_session_id"], SESSION)
+        collection = next(item for item in records if item.get("kind") == "collection")
+        self.assertEqual(collection["fields"]["session_id"], SESSION)
+        self.assertEqual(
+            collection["fields"]["session_association"],
+            "explicit-environment-unverified",
         )
 
     def test_lifecycle_backfill_progresses_alongside_session_collection(self) -> None:
@@ -311,13 +334,13 @@ class ObservabilityTest(unittest.TestCase):
                 side_effect=collect_session,
             ),
         ):
-            for index in range(15):
-                collect(self.repo, self.git, None, str(index), "after", 1.0)
+            for index in range(16):
+                collect(self.repo, self.git, None, str(index), "after", 60.0)
         records = [
             json.loads(path.read_text())
             for path in (store_root() / "records").glob("*.json")
         ]
-        self.assertEqual(len(sessions), 15)
+        self.assertEqual(len(sessions), 16)
         self.assertEqual(
             len(
                 {
@@ -329,8 +352,68 @@ class ObservabilityTest(unittest.TestCase):
             40,
         )
 
+    def test_lifecycle_shard_resumes_after_budget_without_reprocessing_sources(
+        self,
+    ) -> None:
+        from eng_lifecycle import observability
+
+        directory = self.git / "engineering-lifecycle-events"
+        paths = []
+        for index in range(1000):
+            path = directory / f"sharded-{index}.json"
+            source_key = observability._digest(str(path.relative_to(self.git)).encode())
+            if source_key[0] == "0":
+                path.write_text(
+                    json.dumps({"schema": 1, "event_id": f"event-{index}"}),
+                    encoding="utf-8",
+                )
+                paths.append(path)
+                if len(paths) == 8:
+                    break
+        self.assertEqual(len(paths), 8)
+        self.write_events([event("session.start", "start", {"sessionId": SESSION})])
+        clock = [0.0]
+        write_record = observability._write_record
+
+        def delayed_write(records: Path, record: dict[str, object]) -> None:
+            write_record(records, record)
+            if record.get("source") == "lifecycle-json-v1":
+                clock[0] += 0.35
+
+        collected = []
+        with (
+            patch(
+                "eng_lifecycle.observability.time.monotonic",
+                side_effect=lambda: clock[0],
+            ),
+            patch(
+                "eng_lifecycle.observability._write_record",
+                side_effect=delayed_write,
+            ),
+            patch(
+                "eng_lifecycle.observability._lifecycle_paths",
+                side_effect=lambda *_args: iter(paths),
+            ),
+        ):
+            for index in range(8):
+                collect(self.repo, self.git, None, f"bounded-{index}", "after", 1.0)
+                captured = [
+                    json.loads(path.read_text())
+                    for path in (store_root() / "records").glob("*.json")
+                    if json.loads(path.read_text()).get("source") == "lifecycle-json-v1"
+                ]
+                collected.append(len({item["source_id"] for item in captured}))
+                if collected[-1] == len(paths):
+                    break
+
+        self.assertGreater(collected[0], 0)
+        self.assertLess(collected[0], len(paths))
+        self.assertEqual(collected[-1], len(paths))
+        self.assertTrue(all(left <= right for left, right in pairwise(collected)))
+
     def test_lifecycle_snapshot_preserves_failure_and_redacts_error_text(self) -> None:
-        source = self.git / "engineering-lifecycle-events" / "event.json"
+        execution_id = "a" * 32
+        source = self.git / "engineering-lifecycle-events" / f"{execution_id}.json"
         source.write_text(
             json.dumps(
                 {
@@ -345,7 +428,7 @@ class ObservabilityTest(unittest.TestCase):
             )
         )
         self.write_events([event("session.start", "start", {"sessionId": SESSION})])
-        self.run_collection()
+        collect(self.repo, self.git, "feature/test", execution_id, "after", 60.0)
         data = [
             json.loads(path.read_text())
             for path in (store_root() / "records").glob("*.json")
@@ -419,6 +502,41 @@ class ObservabilityTest(unittest.TestCase):
         self.assertEqual(report["kinds"]["source-gap"], 1)
         self.assertEqual(report["kinds"]["tool.execution_start"], 1)
 
+    def test_oversized_event_resumes_across_budgets_without_duplicate_gap(self) -> None:
+        from eng_lifecycle.observability import _private_directory, _session_records
+
+        self.source.write_text("x" * (5 * 1024 * 1024 + 19), encoding="utf-8")
+        records = store_root() / "records"
+        cursors = store_root() / "cursors"
+        _private_directory(records)
+        _private_directory(cursors)
+        with patch(
+            "eng_lifecycle.observability.time.monotonic", side_effect=[0.0, 2.0]
+        ):
+            complete, _, _ = _session_records(SESSION, records, cursors, 1.0)
+        self.assertFalse(complete)
+        cursor_path = cursors / f"{SESSION}.json"
+        cursor = json.loads(cursor_path.read_text())
+        self.assertGreater(cursor["offset"], 4 * 1024 * 1024)
+        self.assertIsNotNone(cursor["oversized_gap"])
+
+        with self.source.open("a", encoding="utf-8") as file:
+            file.write(
+                "\n"
+                + json.dumps(
+                    event("tool.execution_start", "later", {"toolName": "view"})
+                )
+                + "\n"
+            )
+        self.run_collection()
+        cursor = json.loads(cursor_path.read_text())
+        cursor["adapter_revision"] = 0
+        cursor_path.write_text(json.dumps(cursor))
+        self.run_collection("reimport")
+        report = summary()
+        self.assertEqual(report["kinds"]["source-gap"], 1)
+        self.assertEqual(report["kinds"]["tool.execution_start"], 1)
+
     def test_nonfinite_usage_records_gap_and_preserves_later_events(self) -> None:
         self.write_events(
             [
@@ -429,6 +547,23 @@ class ObservabilityTest(unittest.TestCase):
                 ),
                 event("tool.execution_start", "later", {"toolName": "view"}),
             ]
+        )
+        self.assertTrue(
+            any("source gaps" in warning for warning in self.run_collection())
+        )
+        report = summary()
+        self.assertEqual(report["kinds"]["source-gap"], 1)
+        self.assertEqual(report["kinds"]["tool.execution_start"], 1)
+
+    def test_deeply_nested_event_records_gap_and_preserves_later_events(self) -> None:
+        self.source.write_text(
+            "[" * 2000
+            + "0"
+            + "]" * 2000
+            + "\n"
+            + json.dumps(event("tool.execution_start", "later", {"toolName": "view"}))
+            + "\n",
+            encoding="utf-8",
         )
         self.assertTrue(
             any("source gaps" in warning for warning in self.run_collection())
@@ -475,6 +610,189 @@ class ObservabilityTest(unittest.TestCase):
                 collect_observability(self.repo, None, "second", "after")
             self.assertIn("--scan-local-sessions", run.call_args.args[0])
 
+    def test_worker_rechecks_scan_permission_before_retry(self) -> None:
+        from eng_lifecycle import observability_worker
+
+        request = {
+            "repository": str(self.repo),
+            "git_directory": str(self.git),
+            "execution_id": "first",
+            "boundary": "after",
+            "feature": None,
+            "session_id": None,
+            "scan_local_sessions": True,
+        }
+        allowed = SimpleNamespace(
+            raw={"observability": {"enabled": True, "scan_local_sessions": True}}
+        )
+        disabled = SimpleNamespace(raw={"observability": {"enabled": True}})
+        with (
+            patch(
+                "eng_lifecycle.observability_worker.load_config", return_value=allowed
+            ) as load,
+            patch(
+                "eng_lifecycle.observability_worker.observability.collect"
+            ) as collect,
+            patch.dict(os.environ, {"ENG_OBSERVABILITY_SCAN_LOCAL_SESSIONS": "0"}),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "user"):
+                observability_worker._process(request, store_root())
+            load.assert_not_called()
+            with patch.dict(os.environ, {"ENG_OBSERVABILITY_SCAN_LOCAL_SESSIONS": "1"}):
+                load.return_value = disabled
+                with self.assertRaisesRegex(RuntimeError, "repository"):
+                    observability_worker._process(request, store_root())
+            collect.assert_not_called()
+
+    def test_scan_rechecks_consent_between_chunks_and_releases_lock(self) -> None:
+        from eng_lifecycle import observability, observability_worker
+
+        self.source.write_text("pending data\n")
+        root = store_root()
+        observability._private_directory(root)
+        settings = SimpleNamespace(
+            raw={"observability": {"enabled": True, "scan_local_sessions": True}}
+        )
+
+        def partial(*args: object) -> tuple[bool, int, int]:
+            settings.raw["observability"]["scan_local_sessions"] = False
+            return False, 0, 0
+
+        with (
+            patch.dict(os.environ, {"ENG_OBSERVABILITY_SCAN_LOCAL_SESSIONS": "1"}),
+            patch(
+                "eng_lifecycle.observability_worker.load_config", return_value=settings
+            ),
+            patch(
+                "eng_lifecycle.observability._session_records", side_effect=partial
+            ) as collect,
+            patch(
+                "eng_lifecycle.observability._read_cursor", return_value={"last": ""}
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "repository"):
+                observability_worker._scan_local_sessions(root, self.repo)
+            collect.assert_called_once()
+
+        descriptor = observability_worker._lock_file(root, "collector.lock")
+        try:
+            observability.fcntl.flock(
+                descriptor, observability.fcntl.LOCK_EX | observability.fcntl.LOCK_NB
+            )
+        finally:
+            os.close(descriptor)
+
+    def test_session_hook_requires_opt_in_and_discards_prompt(self) -> None:
+        from eng_lifecycle.copilot_hook import enqueue_hook
+
+        payload = {
+            "hook_event_name": "SessionStart",
+            "session_id": SESSION,
+            "timestamp": STAMP,
+            "cwd": str(self.repo),
+            "source": "new",
+            "initial_prompt": "private prompt",
+        }
+        config = self.repo / ".github" / "lifecycle.json"
+        config.parent.mkdir()
+        config.write_text("{}")
+        allowed = SimpleNamespace(raw={"observability": {"enabled": True}})
+        with (
+            patch("eng_lifecycle.copilot_hook.repository_root", return_value=self.repo),
+            patch("eng_lifecycle.copilot_hook.git_dir", return_value=self.git),
+            patch("eng_lifecycle.copilot_hook.load_config", return_value=allowed),
+            patch("eng_lifecycle.copilot_hook.observability_worker.enqueue") as enqueue,
+            patch.dict(os.environ, {"ENG_OBSERVABILITY_SESSION_HOOK": "0"}),
+        ):
+            enqueue_hook(payload)
+            enqueue.assert_not_called()
+            with patch.dict(os.environ, {"ENG_OBSERVABILITY_SESSION_HOOK": "1"}):
+                enqueue_hook(payload)
+        request = enqueue.call_args.args[0]
+        self.assertEqual(request["session_id"], SESSION)
+        self.assertEqual(request["hook"]["event"], "SessionStart")
+        self.assertNotIn("private prompt", json.dumps(request))
+        self.assertFalse(request["scan_local_sessions"])
+
+    def test_queued_hook_requires_current_worker_opt_in(self) -> None:
+        from eng_lifecycle import observability_worker
+
+        request = {
+            "repository": str(self.repo),
+            "git_directory": str(self.git),
+            "execution_id": "first",
+            "boundary": "after",
+            "feature": None,
+            "session_id": SESSION,
+            "scan_local_sessions": False,
+            "hook": {"event": "SessionEnd", "timestamp": STAMP, "detail": "abort"},
+        }
+        with (
+            patch.dict(os.environ, {"ENG_OBSERVABILITY_SESSION_HOOK": "0"}),
+            patch(
+                "eng_lifecycle.observability_worker.observability.collect"
+            ) as collect,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "no longer authorized"):
+                observability_worker._process(request, store_root())
+            collect.assert_not_called()
+
+    def test_hook_reports_worker_start_failure_without_payload(self) -> None:
+        from eng_lifecycle.copilot_hook import main
+
+        errors = io.StringIO()
+        with (
+            patch.dict(os.environ, {"ENG_OBSERVABILITY_SESSION_HOOK": "1"}),
+            patch(
+                "sys.stdin", SimpleNamespace(buffer=io.BytesIO(b'{"prompt":"private"}'))
+            ),
+            patch(
+                "eng_lifecycle.copilot_hook.enqueue_hook",
+                side_effect=RuntimeError("private"),
+            ),
+            redirect_stderr(errors),
+        ):
+            self.assertEqual(main(), 1)
+        self.assertIn("RuntimeError", errors.getvalue())
+        self.assertNotIn("private", errors.getvalue())
+
+    def test_session_end_hook_persists_metadata_through_worker(self) -> None:
+        from eng_lifecycle import observability
+        from eng_lifecycle.copilot_hook import enqueue_hook
+
+        self.write_events([event("session.start", "start", {"sessionId": SESSION})])
+        config = self.repo / ".github" / "lifecycle.json"
+        config.parent.mkdir()
+        config.write_text(
+            (Path(__file__).parents[1] / ".github" / "lifecycle.json").read_text()
+        )
+        with (
+            patch("eng_lifecycle.copilot_hook.repository_root", return_value=self.repo),
+            patch("eng_lifecycle.copilot_hook.git_dir", return_value=self.git),
+            patch.dict(os.environ, {"ENG_OBSERVABILITY_SESSION_HOOK": "1"}),
+        ):
+            worker = enqueue_hook(
+                {
+                    "hook_event_name": "SessionEnd",
+                    "session_id": SESSION,
+                    "timestamp": STAMP,
+                    "cwd": str(self.repo),
+                    "reason": "abort",
+                    "final_message": "private final message",
+                }
+            )
+            with (store_root() / "worker.lock").open("r") as lock:
+                observability.fcntl.flock(lock, observability.fcntl.LOCK_EX)
+            self.assertIsNotNone(worker)
+            worker.wait(timeout=10)
+        report = summary()
+        self.assertEqual(report["pending_requests"], 0)
+        self.assertEqual(report["kinds"]["SessionEnd"], 1)
+        self.assertNotIn(
+            "private final message",
+            "".join(path.read_text() for path in (store_root() / "records").glob("*")),
+        )
+
     def test_worker_preserves_failed_request_for_retry(self) -> None:
         from eng_lifecycle import observability, observability_worker
 
@@ -491,16 +809,102 @@ class ObservabilityTest(unittest.TestCase):
             descriptor = observability_worker._lock_file(root, "worker.lock")
             observability.fcntl.flock(descriptor, observability.fcntl.LOCK_EX)
             observability_worker.drain(descriptor)
-        self.assertTrue(request.exists())
+        retry = root / "retry" / request.name
+        self.assertFalse(request.exists())
+        self.assertTrue(retry.exists())
         self.assertEqual(summary()["pending_requests"], 1)
         self.assertEqual(summary()["latest_worker_result"]["kind"], "worker-failure")
         with patch("eng_lifecycle.observability_worker._process", return_value=[]):
             descriptor = observability_worker._lock_file(root, "worker.lock")
             observability.fcntl.flock(descriptor, observability.fcntl.LOCK_EX)
             observability_worker.drain(descriptor)
-        self.assertFalse(request.exists())
+        self.assertFalse(retry.exists())
         self.assertEqual(summary()["pending_requests"], 0)
         self.assertEqual(summary()["latest_worker_result"]["kind"], "worker-result")
+
+    def test_worker_drain_is_bounded_and_leaves_backlog_for_recovery(self) -> None:
+        from eng_lifecycle import observability, observability_worker
+
+        root = store_root()
+        observability._private_directory(root)
+        pending = root / "pending"
+        observability._private_directory(pending)
+        request = {
+            "schema": 1,
+            "repository": str(self.repo),
+            "git_directory": str(self.git),
+            "feature": None,
+            "boundary": "after",
+            "session_id": None,
+            "scan_local_sessions": False,
+        }
+        for index in range(5):
+            observability._atomic_file(
+                pending / f"request-{index}.json",
+                observability._encoded({**request, "execution_id": str(index)}),
+                replace=False,
+            )
+        processed = []
+        with (
+            patch("eng_lifecycle.observability_worker._MAX_REQUESTS_PER_DRAIN", 2),
+            patch(
+                "eng_lifecycle.observability_worker._process",
+                side_effect=lambda item, _root: (
+                    processed.append(item["execution_id"]) or []
+                ),
+            ),
+        ):
+            descriptor = observability_worker._lock_file(root, "worker.lock")
+            observability.fcntl.flock(descriptor, observability.fcntl.LOCK_EX)
+            observability_worker.drain(descriptor)
+            self.assertEqual(len(processed), 2)
+            self.assertEqual(summary()["pending_requests"], 3)
+
+            descriptor = observability_worker._lock_file(root, "worker.lock")
+            observability.fcntl.flock(descriptor, observability.fcntl.LOCK_EX)
+            observability_worker.drain(descriptor)
+        self.assertEqual(len(processed), 4)
+        self.assertEqual(summary()["pending_requests"], 1)
+
+    def test_worker_alternates_fairly_between_new_and_retry_queues(self) -> None:
+        from eng_lifecycle import observability, observability_worker
+
+        root = store_root()
+        observability._private_directory(root)
+        pending = root / "pending"
+        retry = root / "retry"
+        observability._private_directory(pending)
+        observability._private_directory(retry)
+        request = {
+            "schema": 1,
+            "repository": str(self.repo),
+            "git_directory": str(self.git),
+            "feature": None,
+            "boundary": "after",
+            "session_id": None,
+            "scan_local_sessions": False,
+        }
+        for index in range(2):
+            for directory, kind in ((pending, "new"), (retry, "retry")):
+                observability._atomic_file(
+                    directory / f"{kind}-{index}.json",
+                    observability._encoded(
+                        {**request, "execution_id": f"{kind}-{index}"}
+                    ),
+                    replace=False,
+                )
+        processed = []
+        with patch(
+            "eng_lifecycle.observability_worker._process",
+            side_effect=lambda item, _root: (
+                processed.append(item["execution_id"].split("-")[0]) or []
+            ),
+        ):
+            descriptor = observability_worker._lock_file(root, "worker.lock")
+            observability.fcntl.flock(descriptor, observability.fcntl.LOCK_EX)
+            observability_worker.drain(descriptor)
+        self.assertEqual(processed, ["new", "retry", "new", "retry"])
+        self.assertEqual(summary()["pending_requests"], 0)
 
     def test_contended_requests_are_drained_by_later_worker(self) -> None:
         from eng_lifecycle import observability, observability_worker
