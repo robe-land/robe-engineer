@@ -222,7 +222,7 @@ branch, except for `resume`'s documented post-integration recovery path.
 | `start [--repo PATH]` | Requires no Git operation in progress and a clean checkout of the configured base, or a clean generated local-only working branch. From the base, fetches and fast-forwards it, then creates a local-only `feature/next-<uuid>` branch (using the configured prefix); on that generated branch, verifies it remains local-only and reuses it. Changes local Git refs/checkout, but creates no lifecycle record. |
 | `continue --feature BRANCH [--repo PATH]` | Requires the named feature branch to be checked out. Reports current changes, latest checkpoint, and whether ownership still covers the audited workspace; does not stage or modify source. |
 | `checkpoint --feature BRANCH [--repo PATH] [--completed TEXT ...] [--remaining TEXT ...] [--blocker TEXT ...] --next-action TEXT [--path-disposition JSON ...]` | Requires the named feature branch, a complete workspace-audit scope, and a task owner/disposition for every changed or predeclared output path. Saves a new checkpoint and refreshes an audit; does not stage or modify source. |
-| `commit --message TEXT --path PATH ... [--authorize CATEGORY ...] [--repo PATH]` | Requires a feature branch, at least one path, a valid checkpoint/handoff, no pre-populated index, and `include` ownership for all committed paths. Stages only requested paths, prepares configured staged metadata outputs, runs the commit gate, creates a Git commit, and replaces `commit.json`. **The parser has no `--feature` option; it uses the current branch.** |
+| `commit --message TEXT --path PATH ... [--authorize CATEGORY ...] [--repo PATH]` | Requires a feature branch, at least one path, a valid checkpoint/handoff, no pre-populated index, and `include` ownership for all committed paths. Runs configured formatting on requested paths before staging and prepares staged metadata outputs. Candidate-policy commit checks run fail-fast in an isolated temporary detached worktree materialized from the staged tree; Git commit hooks also run there, and any hook-induced tree change is rejected. The verification worktree is normally removed after success or failure; if cleanup fails, its registered directory is preserved and the recovery path is reported. The feature ref advances only to the exact verified commit. Unrelated tracked and untracked worktree files remain untouched and are not visible to checks. A failed check or snapshot mutation creates no candidate and restores only the initially clean index, leaving worktree files available for retry. Success records check and hook outcomes in `commit.json`. **The parser has no `--feature` option; it uses the current branch.** |
 | `review --feature BRANCH (--criteria TEXT \| --criteria-file FILE) [--authorize CATEGORY ...] [--repo PATH]` | Requires the matching checked-out feature, a clean committed candidate, valid handoff, and configured readiness checks. Runs readiness checks and applicable visual verification; replaces the current readiness evidence and review records. |
 | `architecture-review --feature BRANCH (--criteria TEXT \| --criteria-file FILE) --decision {accepted,changes-requested} --reviewer TEXT --evidence TEXT [--repo PATH]` | Requires the matching clean candidate and successful readiness evidence for the same criteria and policy. Records/replaces the architectural decision; only `accepted` can proceed to approval. |
 | `approve --feature BRANCH --message TEXT (--criteria TEXT \| --criteria-file FILE) [--repo PATH]` | Requires the exact message `APPROVED`, a clean matching candidate, valid readiness and accepted architectural review, and valid handoff. Replaces the candidate-bound approval record. The CLI checks the literal; the required user approval must still be obtained separately. |
@@ -246,6 +246,20 @@ eng-lifecycle checkpoint --repo . --feature <branch> \
   --next-action "Add the malformed-input test"
 eng-lifecycle commit --repo . --message "Implement validation" --path src/module.py
 ```
+
+When configured, `formatting_gate.commands` receive the requested commit paths
+as trailing arguments and run before staging. The formatter is selected from
+the lifecycle configuration in the candidate (the current `HEAD` configuration
+unless `.github/lifecycle.json` is itself in the requested paths), not from
+uncommitted worktree-only policy changes. For example, install the pinned
+formatter used by this repository with
+`.venv/bin/python -m pip install -e ".[dev]"`.
+The lifecycle CLI rejects requested paths containing symbolic links before
+invoking any configured formatter to keep formatting within the declared
+commit scope.
+Commit-gate commands execute from the temporary staged-candidate worktree and
+should make their toolchain dependencies available independently of ignored
+files in the active checkout.
 
 The command reference above describes the approval and integration commands,
 including their prerequisites and effects. It does not provide an end-to-end
@@ -289,8 +303,8 @@ Run the required local checks from the repository root:
 ```
 
 The entry point compiles the Python sources and runs the unit suite. The
-lifecycle readiness gate invokes it; verification alone does not record
-approval or authorize integration.
+lifecycle commit and readiness gates invoke it; verification alone does not
+record approval or authorize integration.
 
 ### Product visual verification
 
@@ -394,13 +408,19 @@ sh scripts/install-hooks.sh
 
 The CLI stores lifecycle evidence and implementation checkpoint metadata
 under Git's actual git directory. It derives branch, commit, worktree, review,
-and candidate state from Git. Routine development uses the existing checkout;
-the CLI does not create linked worktrees. `start` is for new work: it reuses a
-clean generated local-only branch when one is checked out. Otherwise, it
-requires a clean checkout of the configured base, fast-forwards it from
-`origin`, and creates a collision-resistant local-only branch automatically.
-It never stashes or switches directories to bypass a dirty checkout or
-unrelated branch.
+and candidate state from Git. Routine feature development uses the existing
+checkout; the CLI does not create persistent feature-development worktrees.
+Scoped commit verification uses an ephemeral detached worktree only to execute
+checks and commit hooks against the staged candidate snapshot. It removes that
+verification worktree after success or failure and does not switch or replace
+the development checkout. If Git cannot remove it, the CLI preserves its
+registered directory and reports the exact path and recovery command rather
+than deleting it and leaving stale worktree metadata. `start` is for new work:
+it reuses a clean generated local-only branch when one is checked out.
+Otherwise, it requires a clean checkout of the configured base, fast-forwards
+it from `origin`, and creates a collision-resistant local-only branch
+automatically. It never stashes or switches directories to bypass a dirty
+checkout or unrelated branch.
 
 `continue --repo . --feature <branch>` resumes work on the existing current
 feature branch, including when it tracks a remote and has uncommitted changes.
@@ -409,7 +429,10 @@ latest saved implementation checkpoint, and reports whether its path ownership
 still covers the audited workspace. Establish that changes belong to the
 active feature before editing or committing; if ownership is uncertain,
 preserve the changes and ask only about that ambiguity. Use scoped commits and
-do not include unrelated paths. The CLI refuses a pre-populated index.
+do not include unrelated paths. The CLI refuses a pre-populated index. If
+candidate verification or a commit hook fails, it restores that initially clean
+index only when it still matches the attempted candidate tree; worktree files
+remain available for correction and retry.
 
 Save an implementation handoff on the current feature branch:
 

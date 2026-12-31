@@ -108,9 +108,7 @@ class LifecycleConfig:
             "visual_verification_gate.configuration_paths",
         )
         if not ui_paths or not baseline_paths or not configuration_paths:
-            raise LifecycleError(
-                "visual_verification_gate paths must not be empty"
-            )
+            raise LifecycleError("visual_verification_gate paths must not be empty")
         if any(
             ui == baseline
             or ui.startswith(baseline + "/")
@@ -282,8 +280,7 @@ class LifecycleConfig:
         )
         environment = context["environment"]
         if not isinstance(environment, list) or not all(
-            isinstance(name, str)
-            and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name)
+            isinstance(name, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name)
             for name in environment
         ):
             raise LifecycleError(
@@ -294,7 +291,14 @@ class LifecycleConfig:
             raise LifecycleError(
                 "readiness_gate.reuse_context.environment entries must be unique"
             )
-        sensitive_markers = ("AUTH", "CREDENTIAL", "PASSWORD", "PRIVATE", "SECRET", "TOKEN")
+        sensitive_markers = (
+            "AUTH",
+            "CREDENTIAL",
+            "PASSWORD",
+            "PRIVATE",
+            "SECRET",
+            "TOKEN",
+        )
         if any(
             marker in name.upper()
             for name in environment
@@ -366,11 +370,11 @@ class LifecycleConfig:
             raise LifecycleError(f"Configuration gate '{gate}' must be an object")
         commands = section.get("commands")
         if not isinstance(commands, list):
-            raise LifecycleError(f"Configuration gate '{gate}.commands' must be an array")
-        if gate in ("readiness_gate", "focused_verification_gate") and not commands:
             raise LifecycleError(
-                f"{gate} must contain at least one required check"
+                f"Configuration gate '{gate}.commands' must be an array"
             )
+        if gate in ("readiness_gate", "focused_verification_gate") and not commands:
+            raise LifecycleError(f"{gate} must contain at least one required check")
         parsed: list[Check] = []
         for item in commands:
             authorization = None
@@ -378,17 +382,18 @@ class LifecycleConfig:
                 if set(item) != {"argv", "authorization"}:
                     raise LifecycleError(f"Invalid authorized check in {gate}")
                 authorization = item["authorization"]
-                if (
-                    not isinstance(authorization, str)
-                    or authorization not in self.raw.get("special_authorization", [])
-                ):
+                if not isinstance(
+                    authorization, str
+                ) or authorization not in self.raw.get("special_authorization", []):
                     raise LifecycleError(f"Unknown special authorization in {gate}")
                 item = item["argv"]
             if isinstance(item, str):
                 try:
                     argv = shlex.split(item)
                 except ValueError as error:
-                    raise LifecycleError(f"Invalid command in {gate}: {error}") from error
+                    raise LifecycleError(
+                        f"Invalid command in {gate}: {error}"
+                    ) from error
             elif isinstance(item, list) and all(isinstance(arg, str) for arg in item):
                 argv = item
             else:
@@ -408,15 +413,17 @@ class LifecycleConfig:
         return canonical
 
 
-def load_config(root: Path) -> LifecycleConfig:
+def load_config(root: Path, content: str | None = None) -> LifecycleConfig:
     root = root.resolve()
     config_path = root / ".github" / "lifecycle.json"
-    if not config_path.is_file():
-        raise LifecycleError(
-            f"Missing repository lifecycle configuration: {config_path}"
-        )
+    if content is None:
+        if not config_path.is_file():
+            raise LifecycleError(
+                f"Missing repository lifecycle configuration: {config_path}"
+            )
+        content = config_path.read_text(encoding="utf-8")
     try:
-        raw = json.loads(config_path.read_text(encoding="utf-8"))
+        raw = json.loads(content)
     except json.JSONDecodeError as error:
         raise LifecycleError(f"Invalid JSON in {config_path}: {error}") from error
     if not isinstance(raw, dict):
@@ -437,9 +444,7 @@ def load_config(root: Path) -> LifecycleConfig:
         raise LifecycleError("merge_strategy must be merge, squash, or rebase")
     for gate in ("commit_gate", "readiness_gate", "integration_gate"):
         if gate not in raw:
-            raise LifecycleError(
-                f"Missing lifecycle configuration gate: {gate}"
-            )
+            raise LifecycleError(f"Missing lifecycle configuration gate: {gate}")
 
     if "required_ci" in raw:
         if not isinstance(raw["required_ci"], list) or not all(
@@ -457,7 +462,9 @@ def load_config(root: Path) -> LifecycleConfig:
         branches = section.get("branches")
         if branches is not None:
             if not isinstance(branches, dict) or not branches:
-                raise LifecycleError("branch_protection.branches must be a non-empty object")
+                raise LifecycleError(
+                    "branch_protection.branches must be a non-empty object"
+                )
             for name, checks in branches.items():
                 if name not in ("main", "master", "develop"):
                     raise LifecycleError(
@@ -493,16 +500,21 @@ def load_config(root: Path) -> LifecycleConfig:
             )
     if "special_authorization" in raw:
         if not isinstance(raw["special_authorization"], list) or not all(
-            isinstance(name, str) and name
-            for name in raw["special_authorization"]
+            isinstance(name, str) and name for name in raw["special_authorization"]
         ):
-            raise LifecycleError(
-                "special_authorization must be an array of names"
-            )
+            raise LifecycleError("special_authorization must be an array of names")
     config = LifecycleConfig(root, raw)
     config.gate_commands("commit_gate")
     config.gate_commands("readiness_gate")
     config.gate_commands("integration_gate")
+    if "formatting_gate" in raw:
+        formatting_checks = config.gate_commands("formatting_gate")
+        if not formatting_checks:
+            raise LifecycleError("formatting_gate must contain at least one command")
+        if any(check.authorization is not None for check in formatting_checks):
+            raise LifecycleError(
+                "formatting_gate commands cannot require authorization"
+            )
     config.readiness_reuse_context
     if "focused_verification_gate" in raw:
         config.gate_commands("focused_verification_gate")

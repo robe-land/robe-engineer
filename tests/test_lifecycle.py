@@ -20,7 +20,7 @@ from eng_lifecycle.cli import (
 )
 from eng_lifecycle.config import LifecycleError, load_config
 from eng_lifecycle.evidence import sha256_bytes
-from eng_lifecycle.gitops import git_dir
+from eng_lifecycle.gitops import GitError, git_dir, run_git
 from eng_lifecycle.handoff import required_handoff_paths
 from eng_lifecycle.integration import approved_candidate
 from eng_lifecycle.workspace import workspace_audit
@@ -65,7 +65,7 @@ class LifecycleTest(unittest.TestCase):
             "base": "develop",
             "feature_prefix": "feature/",
             "merge_strategy": "merge",
-            "commit_gate": {"commands": ["python3 -c \"pass\""]},
+            "commit_gate": {"commands": ['python3 -c "pass"']},
             "readiness_gate": {"commands": [readiness]},
             "focused_verification_gate": {
                 "commands": [["python3", "-c", "print('focused output')"]],
@@ -77,9 +77,7 @@ class LifecycleTest(unittest.TestCase):
         }
         path = self.repo / ".github" / "lifecycle.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
-        )
+        path.write_text(json.dumps(config, sort_keys=True, indent=2), encoding="utf-8")
 
     def start(self) -> int:
         output = io.StringIO()
@@ -188,7 +186,7 @@ class LifecycleTest(unittest.TestCase):
         config_path.write_text(
             json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
         )
-        report_script = f'''import hashlib, json, subprocess
+        report_script = f"""import hashlib, json, subprocess
 
 def git(*args):
     return subprocess.check_output(["git", *args]).decode().strip()
@@ -240,7 +238,7 @@ report = {{
     }}],
 }}
 print(json.dumps(report, sort_keys=True))
-'''
+"""
         (self.repo / ".visual/verify.py").write_text(report_script, encoding="utf-8")
         run("git", "add", ".", cwd=self.repo)
         run("git", "commit", "-m", "Configure visual verification", cwd=self.repo)
@@ -254,9 +252,7 @@ print(json.dumps(report, sort_keys=True))
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         manifest["version"] = "2026.2"
         manifest["files"][path] = sha256_bytes(baseline)
-        manifest_path.write_text(
-            json.dumps(manifest, sort_keys=True), encoding="utf-8"
-        )
+        manifest_path.write_text(json.dumps(manifest, sort_keys=True), encoding="utf-8")
         return path, "tests/visual/baselines/manifest.json"
 
     def review(self, criteria: str = "Criterion A\nCriterion B\n") -> tuple[int, Path]:
@@ -338,9 +334,7 @@ print(json.dumps(report, sort_keys=True))
             }
             for item in path_dispositions or ():
                 automatic[(item["worktree"], item["path"])] = item
-            path_dispositions = tuple(
-                automatic[key] for key in sorted(automatic)
-            )
+            path_dispositions = tuple(automatic[key] for key in sorted(automatic))
         elif path_dispositions is None:
             path_dispositions = ()
         args = [
@@ -382,33 +376,33 @@ print(json.dumps(report, sort_keys=True))
         return result, json.loads(output.getvalue()) if output.getvalue() else {}
 
     def focused_verify(
-            self, feature: str | None = None
+        self, feature: str | None = None
     ) -> tuple[int, dict[str, object]]:
-            output = io.StringIO()
-            with redirect_stdout(output):
-                result = main(
-                    [
-                        "verify-focused",
-                        "--repo",
-                        str(self.repo),
-                        "--feature",
-                        feature or self.feature,
-                    ]
-                )
-            return result, json.loads(output.getvalue()) if output.getvalue() else {}
+        output = io.StringIO()
+        with redirect_stdout(output):
+            result = main(
+                [
+                    "verify-focused",
+                    "--repo",
+                    str(self.repo),
+                    "--feature",
+                    feature or self.feature,
+                ]
+            )
+        return result, json.loads(output.getvalue()) if output.getvalue() else {}
 
     def set_focused_commands(self, *commands: list[str]) -> None:
-            config_path = self.repo / ".github" / "lifecycle.json"
-            config = json.loads(config_path.read_text(encoding="utf-8"))
-            gate = config["focused_verification_gate"]
-            ignored_inputs = gate.get("fingerprint_ignored_inputs", [])
-            config["focused_verification_gate"] = {
-                "commands": list(commands),
-                "fingerprint_ignored_inputs": ignored_inputs,
-            }
-            config_path.write_text(
-                json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
-            )
+        config_path = self.repo / ".github" / "lifecycle.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        gate = config["focused_verification_gate"]
+        ignored_inputs = gate.get("fingerprint_ignored_inputs", [])
+        config["focused_verification_gate"] = {
+            "commands": list(commands),
+            "fingerprint_ignored_inputs": ignored_inputs,
+        }
+        config_path.write_text(
+            json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
+        )
 
     def set_focused_ignored_inputs(self, *paths: str) -> None:
         config_path = self.repo / ".github" / "lifecycle.json"
@@ -456,24 +450,23 @@ print(json.dumps(report, sort_keys=True))
             saved["path_dispositions"][0]["path"],
             "feature.txt",
         )
-        self.assertEqual(
-            saved["recorded_git_state"]["changed_paths"], ["feature.txt"]
-        )
+        self.assertEqual(saved["recorded_git_state"]["changed_paths"], ["feature.txt"])
         self.assertEqual(path.read_bytes(), before)
 
         result, continued = self.continue_feature()
         checkpoint = continued["latest_checkpoint"]
         self.assertEqual(result, 0)
         self.assertEqual(checkpoint["checkpoint_id"], saved["checkpoint_id"])
-        self.assertEqual(checkpoint["recorded_git_state"], checkpoint["current_git_state"])
+        self.assertEqual(
+            checkpoint["recorded_git_state"], checkpoint["current_git_state"]
+        )
         self.assertTrue(checkpoint["git_state_matches"])
         self.assertTrue(continued["ownership_verified"])
         events = [
             json.loads(path.read_text(encoding="utf-8"))
-            for path in (
-                git_dir(self.repo)
-                / "engineering-lifecycle-events"
-            ).glob("*.json")
+            for path in (git_dir(self.repo) / "engineering-lifecycle-events").glob(
+                "*.json"
+            )
         ]
         self.assertEqual(len(events), 2)
         checkpoint_event = next(
@@ -493,9 +486,7 @@ print(json.dumps(report, sort_keys=True))
         self.assertEqual(result, 2)
         self.assertEqual(saved, {})
         self.assertIn("explicit task owner and disposition", error.getvalue())
-        self.assertFalse(
-            (storage(self.repo, self.feature) / "checkpoints").exists()
-        )
+        self.assertFalse((storage(self.repo, self.feature) / "checkpoints").exists())
 
         events = list(
             (git_dir(self.repo) / "engineering-lifecycle-events").glob("*.json")
@@ -505,7 +496,9 @@ print(json.dumps(report, sort_keys=True))
         self.assertEqual(event["outcome"], "failed")
         self.assertGreaterEqual(event["duration_seconds"], 0)
 
-    def test_checkpoint_audits_linked_worktree_and_accepts_preserve_disposition(self) -> None:
+    def test_checkpoint_audits_linked_worktree_and_accepts_preserve_disposition(
+        self,
+    ) -> None:
         self.assertEqual(self.start(), 0)
         linked = self.base / "linked"
         run("git", "worktree", "add", "--detach", str(linked), cwd=self.repo)
@@ -546,7 +539,9 @@ print(json.dumps(report, sort_keys=True))
 
     def test_review_cannot_bypass_handoff_with_a_raw_commit(self) -> None:
         self.assertEqual(self.start(), 0)
-        (self.repo / "feature.txt").write_text("committed outside CLI\n", encoding="utf-8")
+        (self.repo / "feature.txt").write_text(
+            "committed outside CLI\n", encoding="utf-8"
+        )
         run("git", "add", "feature.txt", cwd=self.repo)
         run("git", "commit", "-m", "Raw feature commit", cwd=self.repo)
         workspace_audit(self.repo, [self.repo])
@@ -611,7 +606,9 @@ print(json.dumps(report, sort_keys=True))
         self.assertEqual(result, 2)
         self.assertIn("Workspace changed after the latest checkpoint", error.getvalue())
 
-    def test_resume_from_base_rejects_workspace_path_added_after_checkpoint(self) -> None:
+    def test_resume_from_base_rejects_workspace_path_added_after_checkpoint(
+        self,
+    ) -> None:
         self.assertEqual(self.start(), 0)
         result, _ = self.checkpoint()
         self.assertEqual(result, 0)
@@ -677,7 +674,9 @@ print(json.dumps(report, sort_keys=True))
         self.assertIn("not assigned include", error.getvalue())
         self.assertEqual(run("git", "rev-parse", "HEAD", cwd=self.repo).stdout, before)
         self.assertEqual(
-            run("git", "diff", "--cached", "--quiet", cwd=self.repo, check=False).returncode,
+            run(
+                "git", "diff", "--cached", "--quiet", cwd=self.repo, check=False
+            ).returncode,
             0,
         )
 
@@ -709,7 +708,9 @@ print(json.dumps(report, sort_keys=True))
             {"old file.txt", "new file.txt"},
         )
 
-    def test_checkpoint_preserves_whitespace_and_special_characters_in_paths(self) -> None:
+    def test_checkpoint_preserves_whitespace_and_special_characters_in_paths(
+        self,
+    ) -> None:
         self.assertEqual(self.start(), 0)
         paths = ("space dir/odd\t#[]%.txt", "unicode-é.txt")
         for value in paths:
@@ -760,11 +761,15 @@ print(json.dumps(report, sort_keys=True))
             other["checkpoint_id"],
         )
 
-    def test_checkpoint_reports_changed_head_separately_from_recorded_state(self) -> None:
+    def test_checkpoint_reports_changed_head_separately_from_recorded_state(
+        self,
+    ) -> None:
         self.assertEqual(self.start(), 0)
         result, saved = self.checkpoint(remaining=("Finish the change",))
         self.assertEqual(result, 0)
-        (self.repo / "later.txt").write_text("committed after checkpoint\n", encoding="utf-8")
+        (self.repo / "later.txt").write_text(
+            "committed after checkpoint\n", encoding="utf-8"
+        )
         run("git", "add", "later.txt", cwd=self.repo)
         run("git", "commit", "-m", "Commit after checkpoint", cwd=self.repo)
 
@@ -807,9 +812,7 @@ print(json.dumps(report, sort_keys=True))
         first_path = checkpoint_directory / f"{first['checkpoint_id']}.json"
         first_contents = first_path.read_bytes()
 
-        with patch(
-            "eng_lifecycle.evidence.os.replace", side_effect=KeyboardInterrupt
-        ):
+        with patch("eng_lifecycle.evidence.os.replace", side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
                 self.checkpoint(completed=("Interrupted checkpoint",))
 
@@ -851,9 +854,7 @@ print(json.dumps(report, sort_keys=True))
             completed=("Record a post-readiness implementation note",)
         )
         self.assertEqual(result, 0)
-        self.assertEqual(
-            {path: path.read_bytes() for path in evidence_paths}, before
-        )
+        self.assertEqual({path: path.read_bytes() for path in evidence_paths}, before)
         output = io.StringIO()
         with redirect_stdout(output):
             status = main(
@@ -869,7 +870,9 @@ print(json.dumps(report, sort_keys=True))
             )
         self.assertEqual(status, 0)
 
-    def test_focused_verification_records_success_and_preserves_receipt_history(self) -> None:
+    def test_focused_verification_records_success_and_preserves_receipt_history(
+        self,
+    ) -> None:
         self.assertEqual(self.start(), 0)
 
         first_status, first_output = self.focused_verify()
@@ -894,9 +897,7 @@ print(json.dumps(report, sort_keys=True))
             receipt["content_fingerprint_after"],
         )
         self.assertFalse(receipt["content_fingerprint_changed"])
-        self.assertEqual(
-            receipt["content_fingerprint_before"]["algorithm"], "sha256"
-        )
+        self.assertEqual(receipt["content_fingerprint_before"]["algorithm"], "sha256")
         self.assertTrue(receipt["started_at"])
         self.assertTrue(receipt["ended_at"])
         self.assertGreaterEqual(receipt["duration_seconds"], 0)
@@ -908,7 +909,9 @@ print(json.dumps(report, sort_keys=True))
         self.assertRegex(command["output_sha256"], r"^[0-9a-f]{64}$")
         self.assertGreaterEqual(command["duration_seconds"], 0)
 
-    def test_focused_verification_distinguishes_failure_and_execution_error(self) -> None:
+    def test_focused_verification_distinguishes_failure_and_execution_error(
+        self,
+    ) -> None:
         self.assertEqual(self.start(), 0)
         self.set_focused_commands(
             ["python3", "-c", "raise SystemExit(127)"],
@@ -927,9 +930,13 @@ print(json.dumps(report, sort_keys=True))
         self.assertEqual(execution_error["outcome"], "execution_error")
         self.assertIsNone(execution_error["exit_code"])
         self.assertTrue(execution_error["execution_error"])
-        self.assertNotEqual(failed["execution_error"], execution_error["execution_error"])
+        self.assertNotEqual(
+            failed["execution_error"], execution_error["execution_error"]
+        )
 
-    def test_focused_verification_flags_git_state_changed_during_execution(self) -> None:
+    def test_focused_verification_flags_git_state_changed_during_execution(
+        self,
+    ) -> None:
         self.assertEqual(self.start(), 0)
         self.set_focused_commands(
             [
@@ -1027,7 +1034,9 @@ print(json.dumps(report, sort_keys=True))
             ["ignored-verification-input.txt"],
         )
 
-    def test_focused_verification_fails_closed_when_input_fingerprint_fails(self) -> None:
+    def test_focused_verification_fails_closed_when_input_fingerprint_fails(
+        self,
+    ) -> None:
         self.assertEqual(self.start(), 0)
         self.set_focused_ignored_inputs("missing-verification-input.txt")
         self.set_focused_commands(
@@ -1046,7 +1055,9 @@ print(json.dumps(report, sort_keys=True))
         self.assertIsNone(receipt["content_fingerprint_before"])
         self.assertIsNone(receipt["content_fingerprint_after"])
         self.assertIsNone(receipt["content_fingerprint_changed"])
-        self.assertIn("missing-verification-input.txt", receipt["content_fingerprint_error"])
+        self.assertIn(
+            "missing-verification-input.txt", receipt["content_fingerprint_error"]
+        )
         self.assertEqual(receipt["commands"], [])
         self.assertFalse((self.repo / "verification-command-ran.txt").exists())
 
@@ -1070,7 +1081,9 @@ print(json.dumps(report, sort_keys=True))
             other_feature,
         )
 
-    def test_focused_verification_persistence_failure_preserves_prior_receipt(self) -> None:
+    def test_focused_verification_persistence_failure_preserves_prior_receipt(
+        self,
+    ) -> None:
         self.assertEqual(self.start(), 0)
         first_status, first_output = self.focused_verify()
         self.assertEqual(first_status, 0)
@@ -1079,7 +1092,9 @@ print(json.dumps(report, sort_keys=True))
         first_contents = first_path.read_bytes()
 
         error = io.StringIO()
-        with patch("eng_lifecycle.evidence.os.replace", side_effect=OSError("disk full")):
+        with patch(
+            "eng_lifecycle.evidence.os.replace", side_effect=OSError("disk full")
+        ):
             with redirect_stderr(error):
                 status, output = self.focused_verify()
 
@@ -1090,7 +1105,9 @@ print(json.dumps(report, sort_keys=True))
         self.assertEqual(list(receipt_directory.glob("*.json")), [first_path])
         self.assertEqual(list(receipt_directory.glob(".lifecycle-*")), [])
 
-    def test_focused_verification_does_not_modify_formal_lifecycle_evidence(self) -> None:
+    def test_focused_verification_does_not_modify_formal_lifecycle_evidence(
+        self,
+    ) -> None:
         self.assertEqual(self.start(), 0)
         self.assertEqual(self.commit(), 0)
         result, criteria = self.review()
@@ -1171,11 +1188,7 @@ print(json.dumps(report, sort_keys=True))
             2,
         )
         self.assertFalse(
-            list(
-                (git_dir(self.repo) / "engineering-lifecycle").rglob(
-                    "approval.json"
-                )
-            )
+            list((git_dir(self.repo) / "engineering-lifecycle").rglob("approval.json"))
         )
 
     def test_changes_requested_architectural_review_blocks_approval(self) -> None:
@@ -1311,7 +1324,17 @@ print(json.dumps(report, sort_keys=True))
 
     def test_missing_configuration(self) -> None:
         (self.repo / ".github" / "lifecycle.json").unlink()
-        result = main(["status", "--repo", str(self.repo), "--feature", "x", "--criteria", "check"])
+        result = main(
+            [
+                "status",
+                "--repo",
+                str(self.repo),
+                "--feature",
+                "x",
+                "--criteria",
+                "check",
+            ]
+        )
         self.assertEqual(result, 2)
 
     def test_runtime_content_fingerprint_detects_file_changes(self) -> None:
@@ -1326,7 +1349,9 @@ print(json.dumps(report, sort_keys=True))
 
         self.assertNotEqual(before["digest"], after["digest"])
 
-    def test_runtime_content_fingerprint_tracks_dangling_symlink_resolution(self) -> None:
+    def test_runtime_content_fingerprint_tracks_dangling_symlink_resolution(
+        self,
+    ) -> None:
         runtime = self.base / "runtime"
         runtime.mkdir()
         link = runtime / "helper"
@@ -1342,9 +1367,7 @@ print(json.dumps(report, sort_keys=True))
         self.assertEqual(self.start(), 0)
         package = self.repo / "src" / "eng_lifecycle"
         package.mkdir(parents=True)
-        (package / "__init__.py").write_text(
-            '"""Test package."""\n', encoding="utf-8"
-        )
+        (package / "__init__.py").write_text('"""Test package."""\n', encoding="utf-8")
         tests = self.repo / "tests"
         tests.mkdir()
         (tests / "test_source_path.py").write_text(
@@ -1404,15 +1427,11 @@ print(json.dumps(report, sort_keys=True))
 
         with patch(
             "eng_lifecycle.cli.shutil.which",
-            side_effect=lambda name: None
-            if name == "git"
-            else original_which(name),
+            side_effect=lambda name: None if name == "git" else original_which(name),
         ):
             context = readiness_reuse_context(self.repo, load_config(self.repo))
 
-        self.assertEqual(
-            context, {"reusable": False, "reason": "git-probe-failed"}
-        )
+        self.assertEqual(context, {"reusable": False, "reason": "git-probe-failed"})
 
     def test_readiness_reuse_is_disabled_for_special_authorization(self) -> None:
         config_path = self.repo / ".github" / "lifecycle.json"
@@ -1442,29 +1461,19 @@ print(json.dumps(report, sort_keys=True))
         config_path = self.repo / ".github" / "lifecycle.json"
         config = json.loads(config_path.read_text(encoding="utf-8"))
         config["required_ci"] = ["unit"]
-        config["branch_protection"] = {
-            "branches": {"develop": ["unit"], "main": []}
-        }
+        config["branch_protection"] = {"branches": {"develop": ["unit"], "main": []}}
         config_path.write_text(json.dumps(config), encoding="utf-8")
         loaded = load_config(self.repo)
-        self.assertEqual(
-            loaded.protected_branches, {"develop": ["unit"], "main": []}
-        )
+        self.assertEqual(loaded.protected_branches, {"develop": ["unit"], "main": []})
         self.assertIsNone(loaded.branch_protection_exception)
 
-        config["branch_protection"] = {
-            "exception": "github-free-private"
-        }
+        config["branch_protection"] = {"exception": "github-free-private"}
         config_path.write_text(json.dumps(config), encoding="utf-8")
         loaded = load_config(self.repo)
         self.assertEqual(loaded.protected_branches, {"develop": ["unit"]})
-        self.assertEqual(
-            loaded.branch_protection_exception, "github-free-private"
-        )
+        self.assertEqual(loaded.branch_protection_exception, "github-free-private")
 
-        config["branch_protection"] = {
-            "branches": {"develop": []}
-        }
+        config["branch_protection"] = {"branches": {"develop": []}}
         config_path.write_text(json.dumps(config), encoding="utf-8")
         with self.assertRaisesRegex(LifecycleError, "must match required_ci"):
             load_config(self.repo)
@@ -1563,7 +1572,7 @@ print(json.dumps(report, sort_keys=True))
         self.assertEqual(self.commit(), 0)
         _, criteria = self.review()
         self.assertEqual(self.approve(criteria), 0)
-        self.write_config('python3 -c "print(\'changed policy\')"')
+        self.write_config("python3 -c \"print('changed policy')\"")
         run("git", "add", ".github/lifecycle.json", cwd=self.repo)
         run("git", "commit", "-m", "Change quality policy", cwd=self.repo)
         self.assertEqual(
@@ -1586,10 +1595,12 @@ print(json.dumps(report, sort_keys=True))
         tree = run("git", "rev-parse", "HEAD^{tree}", cwd=self.repo).stdout
         criteria_bytes = criteria.read_bytes()
         policy = load_config(self.repo).policy_bytes()
-        self.write_config('python3 -c "print(\'changed policy\')"')
+        self.write_config("python3 -c \"print('changed policy')\"")
         self.assertNotEqual(load_config(self.repo).policy_bytes(), policy)
         self.assertEqual(run("git", "rev-parse", "HEAD", cwd=self.repo).stdout, commit)
-        self.assertEqual(run("git", "rev-parse", "HEAD^{tree}", cwd=self.repo).stdout, tree)
+        self.assertEqual(
+            run("git", "rev-parse", "HEAD^{tree}", cwd=self.repo).stdout, tree
+        )
         self.assertEqual(criteria.read_bytes(), criteria_bytes)
 
     def test_policy_only_drift_blocks_approval_of_existing_readiness(self) -> None:
@@ -1633,16 +1644,25 @@ print(json.dumps(report, sort_keys=True))
         self.change_policy_only(criteria)
         output = io.StringIO()
         with redirect_stdout(output):
-            result = main([
-                "status", "--repo", str(self.repo), "--feature", self.feature,
-                "--criteria-file", str(criteria),
-            ])
+            result = main(
+                [
+                    "status",
+                    "--repo",
+                    str(self.repo),
+                    "--feature",
+                    self.feature,
+                    "--criteria-file",
+                    str(criteria),
+                ]
+            )
         self.assertEqual(result, 1)
         status = json.loads(output.getvalue())
         self.assertFalse(status["valid"])
         self.assertIn("quality policy changed", status["reasons"][0])
 
-    def test_dirty_worktree_still_blocks_approval_after_evidence_validation(self) -> None:
+    def test_dirty_worktree_still_blocks_approval_after_evidence_validation(
+        self,
+    ) -> None:
         self.assertEqual(self.start(), 0)
         self.assertEqual(self.commit(), 0)
         result, criteria = self.review()
@@ -1652,7 +1672,9 @@ print(json.dumps(report, sort_keys=True))
         with redirect_stderr(error):
             self.assertEqual(self.approve(criteria), 2)
         self.assertIn("worktree is dirty", error.getvalue().lower())
-        self.assertFalse(list((git_dir(self.repo) / "engineering-lifecycle").rglob("approval.json")))
+        self.assertFalse(
+            list((git_dir(self.repo) / "engineering-lifecycle").rglob("approval.json"))
+        )
 
     def test_policy_drift_is_reported_before_changed_base(self) -> None:
         self.assertEqual(self.start(), 0)
@@ -1668,7 +1690,9 @@ print(json.dumps(report, sort_keys=True))
         policy["base"] = "other-base"
         path.write_text(json.dumps(policy), encoding="utf-8")
         self.assertEqual(run("git", "rev-parse", "HEAD", cwd=self.repo).stdout, commit)
-        self.assertEqual(run("git", "rev-parse", "HEAD^{tree}", cwd=self.repo).stdout, tree)
+        self.assertEqual(
+            run("git", "rev-parse", "HEAD^{tree}", cwd=self.repo).stdout, tree
+        )
         self.assertEqual(criteria.read_bytes(), criteria_bytes)
         error = io.StringIO()
         with redirect_stderr(error):
@@ -1676,12 +1700,21 @@ print(json.dumps(report, sort_keys=True))
         self.assertIn("quality policy changed", error.getvalue())
         output = io.StringIO()
         with redirect_stdout(output):
-            result = main([
-                "status", "--repo", str(self.repo), "--feature", self.feature,
-                "--criteria-file", str(criteria),
-            ])
+            result = main(
+                [
+                    "status",
+                    "--repo",
+                    str(self.repo),
+                    "--feature",
+                    self.feature,
+                    "--criteria-file",
+                    str(criteria),
+                ]
+            )
         self.assertEqual(result, 1)
-        self.assertIn("quality policy changed", json.loads(output.getvalue())["reasons"][0])
+        self.assertIn(
+            "quality policy changed", json.loads(output.getvalue())["reasons"][0]
+        )
 
     def test_invalid_approval_record_is_rejected(self) -> None:
         self.assertEqual(self.start(), 0)
@@ -1745,7 +1778,14 @@ print(json.dumps(report, sort_keys=True))
         self.assertTrue(actual.is_dir())
         criteria = self.base / "linked-criteria.txt"
         criteria.write_text("Linked worktree criterion\n", encoding="utf-8")
-        common_args = ["--repo", str(worktree), "--feature", "linked", "--criteria-file", str(criteria)]
+        common_args = [
+            "--repo",
+            str(worktree),
+            "--feature",
+            "linked",
+            "--criteria-file",
+            str(criteria),
+        ]
         workspace_audit(worktree, [worktree])
         self.assertEqual(
             main(
@@ -1791,73 +1831,723 @@ print(json.dumps(report, sort_keys=True))
         self.assertEqual(run("git", "rev-parse", "HEAD", cwd=self.repo).stdout, before)
         self.assertEqual(run("git", "write-tree", cwd=self.repo).stdout, index)
 
+    def test_formatting_runs_before_staging_and_is_recorded(self) -> None:
+        self.assertEqual(self.start(), 0)
+        source = self.repo / "feature.py"
+        source.write_text("value=1\n", encoding="utf-8")
+        config_path = self.repo / ".github" / "lifecycle.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["formatting_gate"] = {
+            "commands": [
+                [
+                    "python3",
+                    "-c",
+                    "from pathlib import Path; import sys; "
+                    "Path(sys.argv[1]).write_text('value = 1\\n')",
+                ]
+            ]
+        }
+        config["commit_gate"] = {
+            "commands": [
+                [
+                    "python3",
+                    "-c",
+                    "from pathlib import Path; "
+                    "assert Path('feature.py').read_text() == 'value = 1\\n'",
+                ]
+            ]
+        }
+        config_path.write_text(
+            json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
+        )
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            result = self.commit_paths("feature.py", ".github/lifecycle.json")
+
+        self.assertEqual(result, 0)
+        self.assertEqual(
+            run("git", "show", "HEAD:feature.py", cwd=self.repo).stdout,
+            "value = 1\n",
+        )
+        command_output = json.loads(output.getvalue())
+        self.assertEqual(command_output["formatting_gate"][0]["exit_code"], 0)
+        self.assertEqual(command_output["commit_gate"][0]["exit_code"], 0)
+        record = json.loads(
+            (storage(self.repo, self.feature) / "commit.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(record["formatting_gate"][0]["exit_code"], 0)
+        self.assertEqual(record["commit_gate"][0]["exit_code"], 0)
+
+    def test_formatting_uses_candidate_policy_before_worktree_policy(self) -> None:
+        config_path = self.repo / ".github" / "lifecycle.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["formatting_gate"] = {
+            "commands": [["python3", "-c", "print('candidate formatter')"]]
+        }
+        config_path.write_text(
+            json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
+        )
+        run("git", "add", ".github/lifecycle.json", cwd=self.repo)
+        run("git", "commit", "-m", "Configure candidate formatter", cwd=self.repo)
+        run("git", "push", "origin", "develop", cwd=self.repo)
+        self.assertEqual(self.start(), 0)
+
+        config["formatting_gate"] = {
+            "commands": [
+                [
+                    "python3",
+                    "-c",
+                    "from pathlib import Path; "
+                    "Path('worktree-formatter-ran').touch(); "
+                    "print('worktree formatter')",
+                ]
+            ]
+        }
+        config_path.write_text(
+            json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
+        )
+        (self.repo / "feature.py").write_text("candidate\n", encoding="utf-8")
+        checkpoint_result, _ = self.checkpoint(
+            path_dispositions=(
+                {
+                    "worktree": str(self.repo.resolve()),
+                    "path": ".github/lifecycle.json",
+                    "task": "test-feature",
+                    "disposition": "preserve",
+                    "reason": "Preserve worktree-only formatting policy",
+                },
+            )
+        )
+        self.assertEqual(checkpoint_result, 0)
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            result = main(
+                [
+                    "commit",
+                    "--repo",
+                    str(self.repo),
+                    "--message",
+                    "Add feature",
+                    "--path",
+                    "feature.py",
+                ]
+            )
+
+        self.assertEqual(result, 0)
+        record = json.loads(output.getvalue())
+        self.assertIn("candidate formatter", record["formatting_gate"][0]["stdout"])
+        self.assertFalse((self.repo / "worktree-formatter-ran").exists())
+        self.assertEqual(
+            run("git", "show", "HEAD:.github/lifecycle.json", cwd=self.repo).stdout,
+            run(
+                "git",
+                "show",
+                "origin/develop:.github/lifecycle.json",
+                cwd=self.repo,
+            ).stdout,
+        )
+
+    def test_formatter_rejects_symlinked_requested_ancestor(self) -> None:
+        config_path = self.repo / ".github" / "lifecycle.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["formatting_gate"] = {
+            "commands": [
+                [
+                    "python3",
+                    "-c",
+                    "from pathlib import Path; import sys; "
+                    "Path(sys.argv[1]).write_text('modified\\n'); "
+                    "Path('formatter-ran').touch()",
+                ]
+            ]
+        }
+        config_path.write_text(
+            json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
+        )
+        run("git", "add", ".github/lifecycle.json", cwd=self.repo)
+        run("git", "commit", "-m", "Configure symlink formatter", cwd=self.repo)
+        run("git", "push", "origin", "develop", cwd=self.repo)
+        self.assertEqual(self.start(), 0)
+
+        outside = self.base / "outside"
+        outside.mkdir()
+        victim = outside / "victim.py"
+        victim.write_text("unchanged\n", encoding="utf-8")
+        (self.repo / "linked").symlink_to(outside, target_is_directory=True)
+        checkpoint_result, _ = self.checkpoint(
+            path_dispositions=(
+                {
+                    "worktree": str(self.repo.resolve()),
+                    "path": "linked",
+                    "task": "test-feature",
+                    "disposition": "include",
+                    "reason": "Exercise symlinked formatter scope rejection",
+                },
+            )
+        )
+        self.assertEqual(checkpoint_result, 0)
+
+        before = run("git", "rev-parse", "HEAD", cwd=self.repo).stdout
+        error = io.StringIO()
+        with redirect_stderr(error):
+            result = main(
+                [
+                    "commit",
+                    "--repo",
+                    str(self.repo),
+                    "--message",
+                    "Add feature",
+                    "--path",
+                    "linked/victim.py",
+                ]
+            )
+
+        self.assertEqual(result, 2)
+        self.assertIn("symbolic link", error.getvalue())
+        self.assertFalse((self.repo / "formatter-ran").exists())
+        self.assertEqual(victim.read_text(encoding="utf-8"), "unchanged\n")
+        self.assertEqual(run("git", "rev-parse", "HEAD", cwd=self.repo).stdout, before)
+        self.assertEqual(
+            run(
+                "git", "diff", "--cached", "--quiet", check=False, cwd=self.repo
+            ).returncode,
+            0,
+        )
+
+    def test_failed_worktree_cleanup_preserves_recovery_path(self) -> None:
+        self.assertEqual(self.start(), 0)
+        (self.repo / "feature.py").write_text("candidate\n", encoding="utf-8")
+        checkpoint_result, _ = self.checkpoint()
+        self.assertEqual(checkpoint_result, 0)
+        before = run("git", "rev-parse", "HEAD", cwd=self.repo).stdout
+
+        original_run_git = run_git
+
+        def fail_worktree_remove(root: Path, arguments: list[str], **kwargs):
+            if arguments[:2] == ["worktree", "remove"]:
+                raise GitError("injected cleanup failure")
+            return original_run_git(root, arguments, **kwargs)
+
+        error = io.StringIO()
+        with patch("eng_lifecycle.cli.run_git", side_effect=fail_worktree_remove):
+            with redirect_stderr(error):
+                result = main(
+                    [
+                        "commit",
+                        "--repo",
+                        str(self.repo),
+                        "--message",
+                        "Add feature",
+                        "--path",
+                        "feature.py",
+                    ]
+                )
+
+        self.assertEqual(result, 2)
+        self.assertIn("injected cleanup failure", error.getvalue())
+        self.assertIn("Recover with", error.getvalue())
+        self.assertEqual(run("git", "rev-parse", "HEAD", cwd=self.repo).stdout, before)
+        self.assertEqual(
+            run(
+                "git", "diff", "--cached", "--quiet", check=False, cwd=self.repo
+            ).returncode,
+            0,
+        )
+        self.assertEqual(
+            (self.repo / "feature.py").read_text(encoding="utf-8"), "candidate\n"
+        )
+        self.assertFalse((storage(self.repo, self.feature) / "commit.json").exists())
+        recovery_path = Path(
+            error.getvalue().split("preserved at ", 1)[1].split(".", 1)[0]
+        )
+        self.assertTrue(recovery_path.is_dir())
+        self.assertIn(
+            str(recovery_path),
+            run("git", "worktree", "list", "--porcelain", cwd=self.repo).stdout,
+        )
+        original_run_git(
+            self.repo,
+            ["worktree", "remove", "--force", str(recovery_path)],
+        )
+        shutil.rmtree(recovery_path.parent)
+        self.assertEqual(self.commit_paths("feature.py"), 0)
+        self.assertEqual(
+            run("git", "show", "HEAD:feature.py", cwd=self.repo).stdout,
+            "candidate\n",
+        )
+
+    def test_formatting_failure_stops_before_staging_and_commit_checks(self) -> None:
+        self.assertEqual(self.start(), 0)
+        (self.repo / "feature.py").write_text("value=1\n", encoding="utf-8")
+        config_path = self.repo / ".github" / "lifecycle.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["formatting_gate"] = {
+            "commands": [
+                [
+                    "python3",
+                    "-c",
+                    "print('formatter failed'); raise SystemExit(4)",
+                ]
+            ]
+        }
+        config["commit_gate"] = {
+            "commands": [
+                [
+                    "python3",
+                    "-c",
+                    "from pathlib import Path; Path('commit-gate-ran').touch()",
+                ]
+            ]
+        }
+        config_path.write_text(
+            json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
+        )
+
+        before = run("git", "rev-parse", "HEAD", cwd=self.repo).stdout
+        error = io.StringIO()
+        with redirect_stderr(error):
+            result = self.commit_paths("feature.py", ".github/lifecycle.json")
+
+        self.assertEqual(result, 2)
+        self.assertIn('"failed_gate": "formatting_gate"', error.getvalue())
+        self.assertIn("formatter failed", error.getvalue())
+        self.assertIn("candidate_created", error.getvalue())
+        self.assertFalse((self.repo / "commit-gate-ran").exists())
+        self.assertEqual(run("git", "rev-parse", "HEAD", cwd=self.repo).stdout, before)
+        self.assertEqual(
+            run(
+                "git", "diff", "--cached", "--quiet", check=False, cwd=self.repo
+            ).returncode,
+            0,
+        )
+
+    def test_commit_gate_stops_at_first_failure_and_reports_command(self) -> None:
+        self.assertEqual(self.start(), 0)
+        source = self.repo / "feature.py"
+        source.write_text("value = 1\n", encoding="utf-8")
+        readme = self.repo / "README.md"
+        readme.write_text("uncommitted README\n", encoding="utf-8")
+        unrelated = self.repo / "unrelated.py"
+        unrelated.write_text("untracked file\n", encoding="utf-8")
+        config_path = self.repo / ".github" / "lifecycle.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["commit_gate"] = {
+            "commands": [
+                [
+                    "python3",
+                    "-c",
+                    "print('verification failed'); raise SystemExit(5)",
+                ],
+                [
+                    "python3",
+                    "-c",
+                    "print('later verification ran')",
+                ],
+            ]
+        }
+        config_path.write_text(
+            json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
+        )
+
+        before = run("git", "rev-parse", "HEAD", cwd=self.repo).stdout
+        checkpoint_result, _ = self.checkpoint(
+            path_dispositions=(
+                {
+                    "worktree": str(self.repo.resolve()),
+                    "path": "README.md",
+                    "task": "test-feature",
+                    "disposition": "preserve",
+                    "reason": "Preserve unrelated tracked work",
+                },
+                {
+                    "worktree": str(self.repo.resolve()),
+                    "path": "unrelated.py",
+                    "task": "test-feature",
+                    "disposition": "preserve",
+                    "reason": "Preserve unrelated untracked work",
+                },
+            )
+        )
+        self.assertEqual(checkpoint_result, 0)
+        error = io.StringIO()
+        with redirect_stderr(error):
+            result = main(
+                [
+                    "commit",
+                    "--repo",
+                    str(self.repo),
+                    "--message",
+                    "Add feature",
+                    "--path",
+                    "feature.py",
+                    "--path",
+                    ".github/lifecycle.json",
+                ]
+            )
+
+        self.assertEqual(result, 2)
+        self.assertIn('"failed_gate": "commit_gate"', error.getvalue())
+        self.assertIn("verification failed", error.getvalue())
+        self.assertIn("python3", error.getvalue())
+        self.assertNotIn("later verification ran", error.getvalue())
+        self.assertEqual(run("git", "rev-parse", "HEAD", cwd=self.repo).stdout, before)
+        self.assertEqual(readme.read_text(encoding="utf-8"), "uncommitted README\n")
+        self.assertEqual(unrelated.read_text(encoding="utf-8"), "untracked file\n")
+        self.assertEqual(
+            run("git", "show", ":README.md", cwd=self.repo).stdout, "initial\n"
+        )
+        self.assertEqual(
+            run(
+                "git", "diff", "--cached", "--quiet", check=False, cwd=self.repo
+            ).returncode,
+            0,
+        )
+        self.assertEqual(source.read_text(encoding="utf-8"), "value = 1\n")
+        self.assertFalse((storage(self.repo, self.feature) / "commit.json").exists())
+
+    def test_failed_commit_gate_can_be_retried_without_losing_work(self) -> None:
+        self.assertEqual(self.start(), 0)
+        source = self.repo / "feature.py"
+        source.write_text("candidate\n", encoding="utf-8")
+        config_path = self.repo / ".github" / "lifecycle.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["commit_gate"] = {
+            "commands": [
+                [
+                    "python3",
+                    "-c",
+                    "print('first attempt failed'); raise SystemExit(5)",
+                ]
+            ]
+        }
+        config_path.write_text(
+            json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
+        )
+
+        error = io.StringIO()
+        with redirect_stderr(error):
+            self.assertEqual(
+                self.commit_paths("feature.py", ".github/lifecycle.json"), 2
+            )
+        self.assertIn("first attempt failed", error.getvalue())
+        self.assertEqual(source.read_text(encoding="utf-8"), "candidate\n")
+        self.assertEqual(
+            run(
+                "git", "diff", "--cached", "--quiet", check=False, cwd=self.repo
+            ).returncode,
+            0,
+        )
+
+        config["commit_gate"] = {"commands": ["python3 -c \"print('retry passed')\""]}
+        config_path.write_text(
+            json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
+        )
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(
+                self.commit_paths("feature.py", ".github/lifecycle.json"), 0
+            )
+        self.assertIn("retry passed", output.getvalue())
+        self.assertEqual(
+            run("git", "show", "HEAD:feature.py", cwd=self.repo).stdout,
+            "candidate\n",
+        )
+
+    def test_commit_gate_uses_policy_from_candidate_snapshot(self) -> None:
+        config_path = self.repo / ".github" / "lifecycle.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["commit_gate"] = {
+            "commands": [
+                [
+                    "python3",
+                    "-c",
+                    "print('candidate policy failed'); raise SystemExit(4)",
+                ]
+            ]
+        }
+        config_path.write_text(
+            json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
+        )
+        run("git", "add", ".github/lifecycle.json", cwd=self.repo)
+        run("git", "commit", "-m", "Configure candidate policy", cwd=self.repo)
+        run("git", "push", "origin", "develop", cwd=self.repo)
+        self.assertEqual(self.start(), 0)
+
+        config["commit_gate"] = {
+            "commands": [
+                [
+                    "python3",
+                    "-c",
+                    "print('worktree-only policy passed')",
+                ]
+            ]
+        }
+        config_path.write_text(
+            json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
+        )
+        source = self.repo / "feature.py"
+        source.write_text("candidate\n", encoding="utf-8")
+        checkpoint_result, _ = self.checkpoint(
+            path_dispositions=(
+                {
+                    "worktree": str(self.repo.resolve()),
+                    "path": ".github/lifecycle.json",
+                    "task": "test-feature",
+                    "disposition": "preserve",
+                    "reason": "Preserve an unstaged lifecycle policy edit",
+                },
+            )
+        )
+        self.assertEqual(checkpoint_result, 0)
+        before = run("git", "rev-parse", "HEAD", cwd=self.repo).stdout
+        error = io.StringIO()
+        with redirect_stderr(error):
+            result = main(
+                [
+                    "commit",
+                    "--repo",
+                    str(self.repo),
+                    "--message",
+                    "Add feature",
+                    "--path",
+                    "feature.py",
+                ]
+            )
+
+        self.assertEqual(result, 2)
+        self.assertIn("candidate policy failed", error.getvalue())
+        self.assertNotIn("worktree-only policy passed", error.getvalue())
+        self.assertEqual(run("git", "rev-parse", "HEAD", cwd=self.repo).stdout, before)
+        self.assertIn(
+            "worktree-only policy passed",
+            config_path.read_text(encoding="utf-8"),
+        )
+        self.assertFalse((storage(self.repo, self.feature) / "commit.json").exists())
+
+    def test_commit_gate_verifies_staged_snapshot_and_preserves_unrelated_work(
+        self,
+    ) -> None:
+        self.assertEqual(self.start(), 0)
+        (self.repo / "feature.py").write_text("candidate\n", encoding="utf-8")
+        config_path = self.repo / ".github" / "lifecycle.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["commit_gate"] = {
+            "commands": [
+                [
+                    "python3",
+                    "-c",
+                    "from pathlib import Path; "
+                    "assert Path('feature.py').read_text() == 'candidate\\n'; "
+                    "assert Path('README.md').read_text() == 'initial\\n'; "
+                    "assert not Path('unrelated.py').exists(); "
+                    "Path('verification-ran').touch()",
+                ]
+            ]
+        }
+        config_path.write_text(
+            json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
+        )
+        readme = self.repo / "README.md"
+        readme.write_text("uncommitted README\n", encoding="utf-8")
+        unrelated = self.repo / "unrelated.py"
+        unrelated.write_text("untracked file\n", encoding="utf-8")
+        checkpoint_result, _ = self.checkpoint(
+            path_dispositions=(
+                {
+                    "worktree": str(self.repo.resolve()),
+                    "path": "README.md",
+                    "task": "test-feature",
+                    "disposition": "preserve",
+                    "reason": "Preserve unrelated tracked work",
+                },
+                {
+                    "worktree": str(self.repo.resolve()),
+                    "path": "unrelated.py",
+                    "task": "test-feature",
+                    "disposition": "preserve",
+                    "reason": "Preserve unrelated untracked work",
+                },
+            )
+        )
+        self.assertEqual(checkpoint_result, 0)
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            result = main(
+                [
+                    "commit",
+                    "--repo",
+                    str(self.repo),
+                    "--message",
+                    "Add feature",
+                    "--path",
+                    "feature.py",
+                    "--path",
+                    ".github/lifecycle.json",
+                ]
+            )
+
+        self.assertEqual(result, 0)
+        record = json.loads(output.getvalue())
+        self.assertEqual(record["commit_gate"][0]["exit_code"], 0)
+        self.assertEqual(
+            run("git", "show", "HEAD:feature.py", cwd=self.repo).stdout,
+            "candidate\n",
+        )
+        self.assertEqual(
+            run("git", "show", "HEAD:README.md", cwd=self.repo).stdout, "initial\n"
+        )
+        self.assertEqual(readme.read_text(encoding="utf-8"), "uncommitted README\n")
+        self.assertEqual(unrelated.read_text(encoding="utf-8"), "untracked file\n")
+        self.assertFalse((self.repo / "verification-ran").exists())
+        self.assertEqual(
+            run("git", "ls-tree", "HEAD", "unrelated.py", cwd=self.repo).stdout, ""
+        )
+        worktrees = run("git", "worktree", "list", "--porcelain", cwd=self.repo)
+        self.assertEqual(
+            sum(line.startswith("worktree ") for line in worktrees.stdout.splitlines()),
+            1,
+        )
+
+    def test_commit_hook_cannot_change_verified_candidate_snapshot(self) -> None:
+        self.assertEqual(self.start(), 0)
+        source = self.repo / "feature.py"
+        source.write_text("candidate\n", encoding="utf-8")
+        hooks = self.repo / ".githooks"
+        hooks.mkdir()
+        hook = hooks / "pre-commit"
+        hook.write_text(
+            "#!/bin/sh\nprintf 'hook changed candidate\\n' > feature.py\ngit add feature.py\n",
+            encoding="utf-8",
+        )
+        hook.chmod(0o755)
+        run("git", "config", "core.hooksPath", ".githooks", cwd=self.repo)
+        before = run("git", "rev-parse", "HEAD", cwd=self.repo).stdout
+
+        error = io.StringIO()
+        with redirect_stderr(error):
+            result = self.commit_paths("feature.py")
+
+        self.assertEqual(result, 2)
+        self.assertIn(
+            "Git commit hooks changed the verified candidate snapshot",
+            error.getvalue(),
+        )
+        self.assertIn('"candidate_created": false', error.getvalue())
+        self.assertEqual(run("git", "rev-parse", "HEAD", cwd=self.repo).stdout, before)
+        self.assertEqual(source.read_text(encoding="utf-8"), "candidate\n")
+        self.assertEqual(
+            run(
+                "git", "diff", "--cached", "--quiet", check=False, cwd=self.repo
+            ).returncode,
+            0,
+        )
+        self.assertFalse((storage(self.repo, self.feature) / "commit.json").exists())
+
     def test_scoped_commit_prepares_metadata_from_staged_inputs(self) -> None:
         self.assertEqual(self.start(), 0)
         metadata = self.repo / ".github" / "repository-metadata.json"
-        metadata.write_text(json.dumps({
-            "schema": 1,
-            "badges": [{
-                "adapter": "python-requires",
-                "source": "pyproject.toml",
-                "output": ".github/badges/python.json",
-            }],
-        }), encoding="utf-8")
+        metadata.write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "badges": [
+                        {
+                            "adapter": "python-requires",
+                            "source": "pyproject.toml",
+                            "output": ".github/badges/python.json",
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
         manifest = self.repo / "pyproject.toml"
         manifest.write_text('[project]\nrequires-python = ">=3.12"\n', encoding="utf-8")
         args = ["commit", "--repo", str(self.repo), "--message", "Add metadata"]
         self.checkpoint(
-            path_dispositions=({
-                "worktree": str(self.repo.resolve()),
-                "path": ".github/badges/python.json",
-                "task": "test-feature",
-                "disposition": "include",
-                "reason": "Generated from the staged repository metadata inputs",
-            },)
+            path_dispositions=(
+                {
+                    "worktree": str(self.repo.resolve()),
+                    "path": ".github/badges/python.json",
+                    "task": "test-feature",
+                    "disposition": "include",
+                    "reason": "Generated from the staged repository metadata inputs",
+                },
+            )
         )
-        self.assertEqual(main([*args, "--path", ".github", "--path", "pyproject.toml"]), 0)
+        self.assertEqual(
+            main([*args, "--path", ".github", "--path", "pyproject.toml"]), 0
+        )
         output = self.repo / ".github/badges/python.json"
-        self.assertEqual(json.loads(output.read_text(encoding="utf-8"))["message"], ">=3.12")
+        self.assertEqual(
+            json.loads(output.read_text(encoding="utf-8"))["message"], ">=3.12"
+        )
 
         manifest.write_text('[project]\nrequires-python = ">=3.13"\n', encoding="utf-8")
         (self.repo / "unrelated.txt").write_text("leave unstaged\n", encoding="utf-8")
         self.checkpoint()
         self.assertEqual(main([*args, "--path", "pyproject.toml"]), 0)
-        committed = run("git", "show", "HEAD:.github/badges/python.json", cwd=self.repo).stdout
+        committed = run(
+            "git", "show", "HEAD:.github/badges/python.json", cwd=self.repo
+        ).stdout
         self.assertEqual(json.loads(committed)["message"], ">=3.13")
-        self.assertIn("?? unrelated.txt", run("git", "status", "--short", cwd=self.repo).stdout)
+        self.assertIn(
+            "?? unrelated.txt", run("git", "status", "--short", cwd=self.repo).stdout
+        )
 
         manifest.write_text('[project]\nrequires-python = ">=3.14"\n', encoding="utf-8")
         (self.repo / "feature.txt").write_text("separate change\n", encoding="utf-8")
         self.checkpoint()
         self.assertEqual(main([*args, "--path", "feature.txt"]), 0)
-        committed = run("git", "show", "HEAD:.github/badges/python.json", cwd=self.repo).stdout
+        committed = run(
+            "git", "show", "HEAD:.github/badges/python.json", cwd=self.repo
+        ).stdout
         self.assertEqual(json.loads(committed)["message"], ">=3.13")
-        self.assertEqual(manifest.read_text(encoding="utf-8"), '[project]\nrequires-python = ">=3.14"\n')
+        self.assertEqual(
+            manifest.read_text(encoding="utf-8"),
+            '[project]\nrequires-python = ">=3.14"\n',
+        )
 
     def test_metadata_preparation_preserves_conflicting_output(self) -> None:
         self.assertEqual(self.start(), 0)
         metadata = self.repo / ".github" / "repository-metadata.json"
-        metadata.write_text(json.dumps({
-            "schema": 1,
-            "badges": [{
-                "adapter": "python-requires",
-                "source": "pyproject.toml",
-                "output": ".github/badges/python.json",
-            }],
-        }), encoding="utf-8")
+        metadata.write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "badges": [
+                        {
+                            "adapter": "python-requires",
+                            "source": "pyproject.toml",
+                            "output": ".github/badges/python.json",
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
         manifest = self.repo / "pyproject.toml"
         manifest.write_text('[project]\nrequires-python = ">=3.12"\n', encoding="utf-8")
         args = ["commit", "--repo", str(self.repo), "--message", "Metadata"]
         self.checkpoint(
-            path_dispositions=({
-                "worktree": str(self.repo.resolve()),
-                "path": ".github/badges/python.json",
-                "task": "test-feature",
-                "disposition": "include",
-                "reason": "Generated from the staged repository metadata inputs",
-            },)
+            path_dispositions=(
+                {
+                    "worktree": str(self.repo.resolve()),
+                    "path": ".github/badges/python.json",
+                    "task": "test-feature",
+                    "disposition": "include",
+                    "reason": "Generated from the staged repository metadata inputs",
+                },
+            )
         )
-        self.assertEqual(main([*args, "--path", ".github", "--path", "pyproject.toml"]), 0)
+        self.assertEqual(
+            main([*args, "--path", ".github", "--path", "pyproject.toml"]), 0
+        )
         output = self.repo / ".github/badges/python.json"
         output.write_text("custom change\n", encoding="utf-8")
         manifest.write_text('[project]\nrequires-python = ">=3.13"\n', encoding="utf-8")
@@ -1874,10 +2564,14 @@ print(json.dumps(report, sort_keys=True))
         source.write_text("def broken(:\n", encoding="utf-8")
         run("git", "add", "sample.py", cwd=self.repo)
         source.write_text("value = 1\n", encoding="utf-8")
-        self.assertNotEqual(run("python3", str(hook), cwd=self.repo, check=False).returncode, 0)
+        self.assertNotEqual(
+            run("python3", str(hook), cwd=self.repo, check=False).returncode, 0
+        )
         run("git", "add", "sample.py", cwd=self.repo)
         source.write_text("def broken(:\n", encoding="utf-8")
-        self.assertEqual(run("python3", str(hook), cwd=self.repo, check=False).returncode, 0)
+        self.assertEqual(
+            run("python3", str(hook), cwd=self.repo, check=False).returncode, 0
+        )
 
     def test_wrong_feature_rejected_for_all_review_commands(self) -> None:
         self.assertEqual(self.start(), 0)
@@ -1885,7 +2579,15 @@ print(json.dumps(report, sort_keys=True))
         result, criteria = self.review()
         self.assertEqual(result, 0)
         for command in ("review", "approve", "status"):
-            args = [command, "--repo", str(self.repo), "--feature", "wrong", "--criteria-file", str(criteria)]
+            args = [
+                command,
+                "--repo",
+                str(self.repo),
+                "--feature",
+                "wrong",
+                "--criteria-file",
+                str(criteria),
+            ]
             if command == "approve":
                 args += ["--message", "APPROVED"]
             self.assertEqual(main(args), 2)
@@ -1894,28 +2596,72 @@ print(json.dumps(report, sort_keys=True))
         self.assertEqual(self.start(), 0)
         path = self.repo / ".github" / "lifecycle.json"
         config = json.loads(path.read_text(encoding="utf-8"))
-        for commands in ([], [""], ["'"], [123], [{"argv": ["true"], "authorization": "unknown"}]):
+        for commands in (
+            [],
+            [""],
+            ["'"],
+            [123],
+            [{"argv": ["true"], "authorization": "unknown"}],
+        ):
             config["readiness_gate"]["commands"] = commands
             path.write_text(json.dumps(config), encoding="utf-8")
-            self.assertEqual(main(["review", "--repo", str(self.repo), "--feature", self.feature, "--criteria", "check"]), 2)
+            self.assertEqual(
+                main(
+                    [
+                        "review",
+                        "--repo",
+                        str(self.repo),
+                        "--feature",
+                        self.feature,
+                        "--criteria",
+                        "check",
+                    ]
+                ),
+                2,
+            )
 
     def test_authorized_check_is_not_run_without_authorization(self) -> None:
         self.assertEqual(self.start(), 0)
         path = self.repo / ".github" / "lifecycle.json"
         config = json.loads(path.read_text(encoding="utf-8"))
         marker = self.base / "ran"
-        config["readiness_gate"]["commands"] = [{
-            "argv": ["python3", "-c", f"open({str(marker)!r}, 'w').write('ran')"],
-            "authorization": "database",
-        }]
+        config["readiness_gate"]["commands"] = [
+            {
+                "argv": ["python3", "-c", f"open({str(marker)!r}, 'w').write('ran')"],
+                "authorization": "database",
+            }
+        ]
         path.write_text(json.dumps(config), encoding="utf-8")
         run("git", "add", ".github/lifecycle.json", cwd=self.repo)
         run("git", "commit", "-m", "Configure authorized check", cwd=self.repo)
         self.checkpoint()
-        args = ["review", "--repo", str(self.repo), "--feature", self.feature, "--criteria", "check"]
+        args = [
+            "review",
+            "--repo",
+            str(self.repo),
+            "--feature",
+            self.feature,
+            "--criteria",
+            "check",
+        ]
         self.assertEqual(main(args), 1)
         self.assertFalse(marker.exists())
-        self.assertEqual(main(["approve", "--repo", str(self.repo), "--feature", self.feature, "--criteria", "check", "--message", "APPROVED"]), 2)
+        self.assertEqual(
+            main(
+                [
+                    "approve",
+                    "--repo",
+                    str(self.repo),
+                    "--feature",
+                    self.feature,
+                    "--criteria",
+                    "check",
+                    "--message",
+                    "APPROVED",
+                ]
+            ),
+            2,
+        )
         self.assertEqual(main([*args, "--authorize", "database"]), 0)
         self.assertTrue(marker.exists())
 
@@ -1929,7 +2675,20 @@ print(json.dumps(report, sort_keys=True))
             with self.assertRaises(KeyboardInterrupt):
                 self.review()
         self.assertEqual(self.approve(criteria), 2)
-        self.assertEqual(main(["status", "--repo", str(self.repo), "--feature", self.feature, "--criteria-file", str(criteria)]), 1)
+        self.assertEqual(
+            main(
+                [
+                    "status",
+                    "--repo",
+                    str(self.repo),
+                    "--feature",
+                    self.feature,
+                    "--criteria-file",
+                    str(criteria),
+                ]
+            ),
+            1,
+        )
 
     def test_tampered_review_or_evidence_cannot_be_approved(self) -> None:
         self.assertEqual(self.start(), 0)
@@ -1955,12 +2714,27 @@ print(json.dumps(report, sort_keys=True))
         self.assertEqual(result, 0)
         self.assertEqual(self.approve(criteria), 0)
         self.assertEqual(self.review()[0], 0)
-        self.assertEqual(main(["status", "--repo", str(self.repo), "--feature", self.feature, "--criteria-file", str(criteria)]), 0)
+        self.assertEqual(
+            main(
+                [
+                    "status",
+                    "--repo",
+                    str(self.repo),
+                    "--feature",
+                    self.feature,
+                    "--criteria-file",
+                    str(criteria),
+                ]
+            ),
+            0,
+        )
 
     def test_visual_changes_require_a_base_policy_and_cannot_be_skipped(self) -> None:
         self.assertEqual(self.start(), 0)
         (self.repo / "src/ui").mkdir(parents=True)
-        (self.repo / "src/ui/view.tsx").write_text("export default 1\n", encoding="utf-8")
+        (self.repo / "src/ui/view.tsx").write_text(
+            "export default 1\n", encoding="utf-8"
+        )
         self.assertEqual(self.commit_paths("src/ui/view.tsx"), 0)
 
         result, criteria = self.review()
@@ -1981,7 +2755,7 @@ print(json.dumps(report, sort_keys=True))
         self.assertEqual(self.start(), 0)
         (self.repo / "public").mkdir()
         (self.repo / "public/logo.svg").write_text(
-            "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>\n",
+            '<svg xmlns="http://www.w3.org/2000/svg"></svg>\n',
             encoding="utf-8",
         )
         (self.repo / "public/logo.svgz").write_text(
@@ -2011,11 +2785,15 @@ print(json.dumps(report, sort_keys=True))
         )
         self.assertEqual(self.approve(criteria), 2)
 
-    def test_visual_gate_records_candidate_baseline_configuration_and_scenarios(self) -> None:
+    def test_visual_gate_records_candidate_baseline_configuration_and_scenarios(
+        self,
+    ) -> None:
         self.configure_visual_gate()
         self.assertEqual(self.start(), 0)
         (self.repo / "src/ui").mkdir(parents=True)
-        (self.repo / "src/ui/view.tsx").write_text("export default 1\n", encoding="utf-8")
+        (self.repo / "src/ui/view.tsx").write_text(
+            "export default 1\n", encoding="utf-8"
+        )
         self.assertEqual(self.commit_paths("src/ui/view.tsx"), 0)
 
         result, _ = self.review()
@@ -2087,7 +2865,9 @@ print(json.dumps(report, sort_keys=True))
             json.dumps(lifecycle, sort_keys=True, indent=2), encoding="utf-8"
         )
         (self.repo / "src/ui").mkdir(parents=True)
-        (self.repo / "src/ui/view.tsx").write_text("export default 1\n", encoding="utf-8")
+        (self.repo / "src/ui/view.tsx").write_text(
+            "export default 1\n", encoding="utf-8"
+        )
         self.assertEqual(
             self.commit_paths(".github/lifecycle.json", "src/ui/view.tsx"),
             0,
@@ -2107,7 +2887,9 @@ print(json.dumps(report, sort_keys=True))
         self.configure_visual_gate(screenshot_passed=False)
         self.assertEqual(self.start(), 0)
         (self.repo / "src/ui").mkdir(parents=True)
-        (self.repo / "src/ui/view.tsx").write_text("export default 1\n", encoding="utf-8")
+        (self.repo / "src/ui/view.tsx").write_text(
+            "export default 1\n", encoding="utf-8"
+        )
         self.assertEqual(self.commit_paths("src/ui/view.tsx"), 0)
 
         result, criteria = self.review()
@@ -2118,14 +2900,19 @@ print(json.dumps(report, sort_keys=True))
             )
         )
         self.assertEqual(evidence["visual_verification"]["status"], "failed")
-        self.assertIn("Visual or layout assertion failed", evidence["visual_verification"]["error"])
+        self.assertIn(
+            "Visual or layout assertion failed",
+            evidence["visual_verification"]["error"],
+        )
         self.assertEqual(self.approve(criteria), 2)
 
     def test_layout_overflow_assertion_cannot_be_approved(self) -> None:
         self.configure_visual_gate(layout_passed=False)
         self.assertEqual(self.start(), 0)
         (self.repo / "src/ui").mkdir(parents=True)
-        (self.repo / "src/ui/view.tsx").write_text("export default 1\n", encoding="utf-8")
+        (self.repo / "src/ui/view.tsx").write_text(
+            "export default 1\n", encoding="utf-8"
+        )
         self.assertEqual(self.commit_paths("src/ui/view.tsx"), 0)
 
         result, criteria = self.review()
@@ -2146,7 +2933,9 @@ print(json.dumps(report, sort_keys=True))
         self.configure_visual_gate()
         self.assertEqual(self.start(), 0)
         (self.repo / "src/ui").mkdir(parents=True)
-        (self.repo / "src/ui/view.tsx").write_text("export default 1\n", encoding="utf-8")
+        (self.repo / "src/ui/view.tsx").write_text(
+            "export default 1\n", encoding="utf-8"
+        )
         baseline_paths = self.update_visual_baseline()
         self.assertEqual(
             self.commit_paths("src/ui/view.tsx", *baseline_paths),
@@ -2167,7 +2956,9 @@ print(json.dumps(report, sort_keys=True))
         )
         self.assertEqual(self.approve(criteria), 2)
 
-    def test_baseline_only_update_is_versioned_and_bound_to_owner_approval(self) -> None:
+    def test_baseline_only_update_is_versioned_and_bound_to_owner_approval(
+        self,
+    ) -> None:
         self.configure_visual_gate()
         self.assertEqual(self.start(), 0)
         baseline_paths = self.update_visual_baseline()
@@ -2209,7 +3000,7 @@ print(json.dumps(report, sort_keys=True))
 
     def test_readiness_check_mutating_worktree_fails(self) -> None:
         self.assertEqual(self.start(), 0)
-        self.write_config('python3 -c "open(\'unexpected\', \'w\').write(\'x\')"')
+        self.write_config("python3 -c \"open('unexpected', 'w').write('x')\"")
         run("git", "add", ".github/lifecycle.json", cwd=self.repo)
         run("git", "commit", "-m", "Configure mutating check", cwd=self.repo)
         self.assertEqual(self.review()[0], 2)
@@ -2229,18 +3020,31 @@ print(json.dumps(report, sort_keys=True))
         self.assertEqual(self.start(), 0)
         branch = self.feature
         self.assertRegex(branch, r"^feature/next-[0-9a-f]{32}$")
-        self.assertEqual(run("git", "branch", "--show-current", cwd=self.repo).stdout.strip(), branch)
         self.assertEqual(
-            run("git", "ls-remote", "--heads", "origin", f"refs/heads/{branch}", cwd=self.repo).stdout,
+            run("git", "branch", "--show-current", cwd=self.repo).stdout.strip(), branch
+        )
+        self.assertEqual(
+            run(
+                "git",
+                "ls-remote",
+                "--heads",
+                "origin",
+                f"refs/heads/{branch}",
+                cwd=self.repo,
+            ).stdout,
             "",
         )
         self.assertEqual(self.commit(), 0)
         committed = run("git", "rev-parse", "HEAD", cwd=self.repo).stdout
         self.assertEqual(self.start(), 0)
         self.assertEqual(self.feature, branch)
-        self.assertEqual(run("git", "rev-parse", "HEAD", cwd=self.repo).stdout, committed)
         self.assertEqual(
-            run("git", "branch", "--list", "feature/next-*", cwd=self.repo).stdout.splitlines(),
+            run("git", "rev-parse", "HEAD", cwd=self.repo).stdout, committed
+        )
+        self.assertEqual(
+            run(
+                "git", "branch", "--list", "feature/next-*", cwd=self.repo
+            ).stdout.splitlines(),
             [f"* {branch}"],
         )
 
@@ -2252,9 +3056,20 @@ print(json.dumps(report, sort_keys=True))
         remote_branch = f"feature/next-{remote_id}"
         run("git", "branch", local_branch, cwd=self.repo)
         local_tip = run("git", "rev-parse", local_branch, cwd=self.repo).stdout
-        run("git", "push", "origin", f"develop:refs/heads/{remote_branch}", cwd=self.repo)
+        run(
+            "git",
+            "push",
+            "origin",
+            f"develop:refs/heads/{remote_branch}",
+            cwd=self.repo,
+        )
         remote_tip = run(
-            "git", "ls-remote", "--heads", "origin", f"refs/heads/{remote_branch}", cwd=self.repo
+            "git",
+            "ls-remote",
+            "--heads",
+            "origin",
+            f"refs/heads/{remote_branch}",
+            cwd=self.repo,
         ).stdout
         generated = iter((local_id, remote_id, selected_id))
         with patch(
@@ -2263,20 +3078,35 @@ print(json.dumps(report, sort_keys=True))
         ):
             self.assertEqual(self.start(), 0)
         self.assertEqual(self.feature, f"feature/next-{selected_id}")
-        self.assertEqual(run("git", "rev-parse", local_branch, cwd=self.repo).stdout, local_tip)
         self.assertEqual(
-            run("git", "ls-remote", "--heads", "origin", f"refs/heads/{remote_branch}", cwd=self.repo).stdout,
+            run("git", "rev-parse", local_branch, cwd=self.repo).stdout, local_tip
+        )
+        self.assertEqual(
+            run(
+                "git",
+                "ls-remote",
+                "--heads",
+                "origin",
+                f"refs/heads/{remote_branch}",
+                cwd=self.repo,
+            ).stdout,
             remote_tip,
         )
         self.assertEqual(
             run(
-                "git", "ls-remote", "--heads", "origin",
-                f"refs/heads/{self.feature}", cwd=self.repo
+                "git",
+                "ls-remote",
+                "--heads",
+                "origin",
+                f"refs/heads/{self.feature}",
+                cwd=self.repo,
             ).stdout,
             "",
         )
 
-    def test_start_preserves_dirty_generated_branch_and_rejects_other_branches(self) -> None:
+    def test_start_preserves_dirty_generated_branch_and_rejects_other_branches(
+        self,
+    ) -> None:
         self.assertEqual(self.start(), 0)
         generated_branch = self.feature
         (self.repo / "uncommitted.txt").write_text("preserve\n", encoding="utf-8")
@@ -2345,11 +3175,26 @@ print(json.dumps(report, sort_keys=True))
         self.assertEqual(self.commit(), 0)
         _, criteria = self.review()
         self.assertEqual(self.approve(criteria), 0)
-        approval = next((git_dir(self.repo) / "engineering-lifecycle").rglob("approval.json"))
+        approval = next(
+            (git_dir(self.repo) / "engineering-lifecycle").rglob("approval.json")
+        )
         record = json.loads(approval.read_text(encoding="utf-8"))
         record["approved_at"] = ""
         approval.write_text(json.dumps(record), encoding="utf-8")
-        self.assertEqual(main(["status", "--repo", str(self.repo), "--feature", self.feature, "--criteria-file", str(criteria)]), 1)
+        self.assertEqual(
+            main(
+                [
+                    "status",
+                    "--repo",
+                    str(self.repo),
+                    "--feature",
+                    self.feature,
+                    "--criteria-file",
+                    str(criteria),
+                ]
+            ),
+            1,
+        )
 
     def test_verification_entrypoint_propagates_unit_test_failure(self) -> None:
         fixture = self.base / "verification"
@@ -2365,7 +3210,9 @@ print(json.dumps(report, sort_keys=True))
             "        self.fail('expected failure')\n",
             encoding="utf-8",
         )
-        result = run("sh", str(fixture / "scripts" / "verify"), cwd=self.base, check=False)
+        result = run(
+            "sh", str(fixture / "scripts" / "verify"), cwd=self.base, check=False
+        )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("expected failure", result.stderr)
 
@@ -2377,7 +3224,9 @@ print(json.dumps(report, sort_keys=True))
         script = Path(__file__).resolve().parents[1] / "scripts" / "verify"
         shutil.copy2(script, fixture / "scripts" / "verify")
         (fixture / "src" / "broken.py").write_text("def broken(:\n", encoding="utf-8")
-        result = run("sh", str(fixture / "scripts" / "verify"), cwd=self.base, check=False)
+        result = run(
+            "sh", str(fixture / "scripts" / "verify"), cwd=self.base, check=False
+        )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("SyntaxError", result.stdout)
 

@@ -8,9 +8,16 @@ version = "0.2.0"
 description = "Shared engineering lifecycle CLI"
 requires-python = ">=3.11"
 
+[project.optional-dependencies]
+dev = ["ruff==0.17.8"]
+
 [project.scripts]
 eng-lifecycle = "eng_lifecycle.cli:main"
 eng-metadata = "eng_lifecycle.metadata:main"
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
 
 [tool.setuptools.packages.find]
 where = ["src"]

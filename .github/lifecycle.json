@@ -3,9 +3,14 @@
   "base": "develop",
   "feature_prefix": "feature/",
   "merge_strategy": "merge",
+  "formatting_gate": {
+    "commands": [
+      [".venv/bin/python", "scripts/format_candidate.py"]
+    ]
+  },
   "commit_gate": {
     "commands": [
-      ["python3", ".githooks/check-staged.py"]
+      ["./scripts/verify"]
     ]
   },
   "readiness_gate": {

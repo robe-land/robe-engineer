@@ -23,15 +23,21 @@ base must be an ancestor of the approved candidate; a changed base requires a
 new candidate and approval rather than silently integrating an unreviewed
 combination.
 
-Routine feature development uses the existing working checkout; the
-implementation does not create linked Git worktrees. Startup reuses a clean,
-generated, local-only feature branch if one is already checked out. When a
-branch is needed, startup requires the clean configured base, synchronizes it
-with a fast-forward from `origin`, and generates a collision-resistant
-local-only name automatically. It does not request a feature scope or branch
-name. Dirty work, an unrelated checked-out branch, or unsafe base
-synchronization is preserved and reported as a blocker rather than prompting
-the developer to switch directories or creating an alternative worktree.
+Routine feature development uses the existing working checkout; the CLI does
+not create persistent feature-development worktrees. Scoped commit verification
+may create an ephemeral detached worktree materialized from the staged
+candidate tree. It runs the candidate's configured checks and Git commit hooks
+there, rejects hook-induced changes to the candidate tree, and removes the
+verification worktree after success or failure; it does not replace or alter
+the developer's checkout or expose unrelated worktree files to the checks.
+Startup reuses a clean, generated, local-only feature branch if one is already
+checked out. When a branch is needed, startup requires the clean configured
+base, synchronizes it with a fast-forward from `origin`, and generates a
+collision-resistant local-only name automatically. It does not request a
+feature scope or branch name. Dirty work, an unrelated checked-out branch, or
+unsafe base synchronization is preserved and reported as a blocker rather than
+prompting the developer to switch directories or creating an alternative
+feature-development worktree.
 
 Following a verified merge and safe local synchronization, cleanup removes
 only the reviewed branch. Remote deletion uses an expected-SHA lease so a
