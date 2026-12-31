@@ -203,16 +203,15 @@ subcommands. All commands accept optional `--repo PATH`, defaulting to `.`.
 Repeatable options are marked below. Run `eng-lifecycle --help` or
 `eng-lifecycle COMMAND --help` for the installed CLI's help.
 
-**Version scope:** at this update, the `develop` parser has Git blob
-`d6e994b6b14ec8e1367cf09648bcc0ff5a02ab87`, identical to the parser in
-consumer pin `4285bd3a7eaea3d8fd9b2557a1a53d92c9b5d633`; no implementation
-difference was found. Consumers pinned to another revision must use that
-revision's parser and `--help`. The repository's current `main` branch is a
-catalog landing branch and does not contain the CLI; the governed CLI source
-and this reference are on `develop`.
+**Version scope:** consumers pinned to another revision must use that
+revision's parser and `--help`; older pins do not include every command
+described here. The repository's current `main` branch is a catalog landing
+branch and does not contain the CLI; the governed CLI source and this reference
+are on `develop`.
 
 `--feature` means the exact feature branch and must match the checked-out
-branch, except for `resume`'s documented post-integration recovery path.
+branch, except for read-only `execution-status` and `resume`'s documented
+post-integration recovery path.
 `--criteria` and `--criteria-file` are mutually exclusive and required on
 `review`, `architecture-review`, `approve`, `status`, `integrate`, and
 `resume`. Options shown as `...` may be repeated.
@@ -221,6 +220,7 @@ branch, except for `resume`'s documented post-integration recovery path.
 | --- | --- |
 | `start [--repo PATH]` | Requires no Git operation in progress and a clean checkout of the configured base, or a clean generated local-only working branch. From the base, fetches and fast-forwards it, then creates a local-only `feature/next-<uuid>` branch (using the configured prefix); on that generated branch, verifies it remains local-only and reuses it. Changes local Git refs/checkout, but creates no lifecycle record. |
 | `continue --feature BRANCH [--repo PATH]` | Requires the named feature branch to be checked out. Reports current changes, latest checkpoint, and whether ownership still covers the audited workspace; does not stage or modify source. |
+| `execution-status --feature BRANCH [--repo PATH]` | Read-only report of unfinished instrumented invocations for the exact feature branch, including during an unfinished Git operation. Does not retry, stop, or modify an invocation. |
 | `checkpoint --feature BRANCH [--repo PATH] [--completed TEXT ...] [--remaining TEXT ...] [--blocker TEXT ...] --next-action TEXT [--path-disposition JSON ...]` | Requires the named feature branch, a complete workspace-audit scope, and a task owner/disposition for every changed or predeclared output path. Saves a new checkpoint and refreshes an audit; does not stage or modify source. |
 | `commit --message TEXT --path PATH ... [--authorize CATEGORY ...] [--repo PATH]` | Requires a feature branch, at least one path, a valid checkpoint/handoff, no pre-populated index, and `include` ownership for all committed paths. Runs configured formatting on requested paths before staging and prepares staged metadata outputs. Candidate-policy commit checks run fail-fast in an isolated temporary detached worktree materialized from the staged tree; Git commit hooks also run there, and any hook-induced tree change is rejected. The verification worktree is normally removed after success or failure; if cleanup fails, its registered directory is preserved and the recovery path is reported. The feature ref advances only to the exact verified commit. Unrelated tracked and untracked worktree files remain untouched and are not visible to checks. A failed check or snapshot mutation creates no candidate and restores only the initially clean index, leaving worktree files available for retry. Success records check and hook outcomes in `commit.json`. **The parser has no `--feature` option; it uses the current branch.** |
 | `review --feature BRANCH (--criteria TEXT \| --criteria-file FILE) [--authorize CATEGORY ...] [--repo PATH]` | Requires the matching checked-out feature, a clean committed candidate, valid handoff, and configured readiness checks. Runs readiness checks and applicable visual verification; replaces the current readiness evidence and review records. |
@@ -768,7 +768,8 @@ metadata root. The principal layout is:
 │   │   ├── focused-verification/<receipt-uuid>.json
 │   │   └── integration-events/<integration-id>/<event-uuid>.json
 │   └── workspace-audits/<audit-uuid>.json
-└── engineering-lifecycle-events/<execution-uuid>.json
+├── engineering-lifecycle-events/<execution-uuid>.json
+└── engineering-lifecycle-running/<execution-uuid>.{json,lock}
 ```
 
 `commit.json`, readiness/review/evidence, architecture-review, approval, and
@@ -783,7 +784,7 @@ store or a cryptographic signature. There is no automatic retention,
 expiration, or pruning policy, so unique-ID records accumulate until local
 metadata is removed.
 
-The three record classes should not be conflated:
+The record classes should not be conflated:
 
 - **Mutable lifecycle state:** fixed-name files represent the latest commit,
   readiness, architecture review, approval, and integration progress.
@@ -798,6 +799,11 @@ The three record classes should not be conflated:
   such as integration start/resume, PR/CI changes, merge attempts, recovery,
   and completion. They are not a query service or a transcript of every
   subprocess.
+- **In-flight execution state:** instrumented invocations record their
+  coordinator process and the most recently observed check or hook process.
+  A per-invocation lock distinguishes an active coordinator from an invocation
+  whose completion was not recorded. The state and lock files are retained
+  locally alongside completion events.
 
 ### Candidate-bound evidence and approval validity
 
@@ -830,7 +836,7 @@ also carry `integration_id` and `candidate_commit`. The general event does
 not store command stdout/stderr.
 
 Handled failures from the instrumented commands are recorded as failures,
-including nonzero command returns. Coverage is not universal: `start`,
+including nonzero command returns. Coverage is not universal: `start`, `execution-status`,
 `verify-focused`, `verify-protection`, and `project-reconcile` do not receive
 a general invocation event; focused verification instead writes its own
 detailed unique receipt. Argument-parser failures happen before event
@@ -842,13 +848,31 @@ are separate from its final invocation event.
 Current retrieval is limited to:
 
 - `continue --feature BRANCH`: the latest checkpoint and current worktree
-  comparison for that active branch.
+  comparison, plus unfinished instrumented invocations for that branch.
+  `running` means the coordinator holds its execution lock;
+  `interrupted_or_completion_unrecorded` means the lock is free and no final
+  event was recorded. The latter does not establish why completion is missing.
+  On platforms without POSIX locking, the CLI warns that liveness monitoring is
+  unavailable and reports unfinished invocations as `liveness_unknown`.
+- `execution-status --feature BRANCH`: the same unfinished-invocation report,
+  even when an unfinished Git operation prevents `continue`.
 - `status --feature BRANCH --criteria ...`: validity of the current approval.
 - `resume --feature BRANCH ...`: recovery of one interrupted integration
   using its persisted state and remote GitHub/Git state, not a listing of
   integrations.
 - `verify-focused --feature BRANCH`: creates a receipt for the current run;
   the command does not list earlier receipts.
+
+The recorded child PID is the last observed process launched by the shared
+check/hook runner, not proof that the child or its descendants are still
+running. On POSIX, `child_liveness` reports whether that PID is absent,
+inaccessible, or present (potentially reused or a zombie); it does not
+authenticate process identity. A crash between process creation and recording
+its PID can leave the child unknown. Git and GitHub subprocesses and
+uninstrumented commands are not covered by this child observation. Inspect
+unfinished work before taking action; monitoring does not terminate
+processes, retry checks, confer readiness, or change the separate post-approval
+integration recovery rules.
 
 There is no CLI command or API to list/search historical lifecycle records by
 lifecycle, work item, candidate, branch, or repository. Those fields are

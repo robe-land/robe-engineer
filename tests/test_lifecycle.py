@@ -5,7 +5,9 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -19,7 +21,12 @@ from eng_lifecycle.cli import (
     storage,
 )
 from eng_lifecycle.config import LifecycleError, load_config
-from eng_lifecycle.evidence import sha256_bytes
+from eng_lifecycle.evidence import (
+    monitor_execution,
+    run_command,
+    sha256_bytes,
+    write_json,
+)
 from eng_lifecycle.gitops import GitError, git_dir, run_git
 from eng_lifecycle.handoff import required_handoff_paths
 from eng_lifecycle.integration import approved_candidate
@@ -424,6 +431,174 @@ print(json.dumps(report, sort_keys=True))
         self.assertFalse(report["ownership_verified"])
         self.assertTrue(any("feature.txt" in change for change in report["changes"]))
         self.assertEqual(path.read_text(encoding="utf-8"), before)
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX locks and FIFO")
+    def test_continue_monitors_running_check_and_ignores_completed_execution(
+        self,
+    ) -> None:
+        self.assertEqual(self.start(), 0)
+        git_directory = git_dir(self.repo)
+        execution_id = "a" * 32
+        fifo = self.base / "check-input"
+        os.mkfifo(fifo)
+        child_started = threading.Event()
+        results: list[dict[str, object]] = []
+
+        def capture_write(path: Path, value: dict[str, object]) -> str:
+            digest = write_json(path, value)
+            if path.name == f"{execution_id}.json" and value.get("child"):
+                child_started.set()
+            return digest
+
+        def run_check() -> None:
+            with monitor_execution(
+                git_directory,
+                execution_id,
+                "review",
+                self.repo,
+                self.feature,
+                "now",
+            ):
+                results.append(
+                    run_command(
+                        self.repo,
+                        [
+                            sys.executable,
+                            "-c",
+                            "import sys; open(sys.argv[1]).read(1); print('done')",
+                            str(fifo),
+                        ],
+                        non_interactive=True,
+                    )
+                )
+                write_json(
+                    git_directory
+                    / "engineering-lifecycle-events"
+                    / f"{execution_id}.json",
+                    {"execution_id": execution_id},
+                )
+
+        with patch("eng_lifecycle.evidence.write_json", side_effect=capture_write):
+            worker = threading.Thread(target=run_check)
+            worker.start()
+            started = child_started.wait(10)
+            try:
+                self.assertTrue(started, "check process did not start")
+                status, report = self.continue_feature()
+                self.assertEqual(status, 0)
+                self.assertEqual(len(report["unfinished_executions"]), 1)
+                execution = report["unfinished_executions"][0]
+                self.assertEqual(execution["classification"], "running")
+                self.assertEqual(execution["command"], "review")
+                self.assertIsInstance(execution["child"]["pid"], int)
+                self.assertEqual(execution["child_liveness"], "present_or_reused")
+            finally:
+                if started:
+                    with fifo.open("w", encoding="utf-8") as release:
+                        release.write("x")
+                worker.join(10)
+            self.assertFalse(worker.is_alive())
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["exit_code"], 0)
+        self.assertEqual(results[0]["stdout"], "done\n")
+        status, report = self.continue_feature()
+        self.assertEqual(status, 0)
+        self.assertEqual(report["unfinished_executions"], [])
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX locks")
+    def test_continue_classifies_abrupt_coordinator_exit(self) -> None:
+        self.assertEqual(self.start(), 0)
+        execution_id = "b" * 32
+        script = (
+            "import sys\n"
+            "from pathlib import Path\n"
+            "from eng_lifecycle import evidence\n"
+            "observe = evidence.observe_child\n"
+            "def notify(pid):\n"
+            "    observe(pid)\n"
+            "    if pid is not None:\n"
+            "        print('child-started', flush=True)\n"
+            "evidence.observe_child = notify\n"
+            "with evidence.monitor_execution(Path(sys.argv[1]), sys.argv[2], 'review', "
+            "Path(sys.argv[3]), sys.argv[4], 'now'):\n"
+            "    evidence.run_command(Path(sys.argv[3]), "
+            "[sys.executable, '-c', 'import sys; sys.stdin.read(1)'])\n"
+        )
+        with subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                script,
+                str(git_dir(self.repo)),
+                execution_id,
+                str(self.repo),
+                self.feature,
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        ) as process:
+            self.assertEqual(process.stdout.readline(), "child-started\n")
+            try:
+                status, report = self.continue_feature()
+                self.assertEqual(status, 0)
+                self.assertEqual(
+                    report["unfinished_executions"][0]["classification"], "running"
+                )
+                process.terminate()
+                process.wait(timeout=10)
+                status, report = self.continue_feature()
+                self.assertEqual(status, 0)
+                execution = report["unfinished_executions"][0]
+                self.assertEqual(
+                    execution["classification"], "interrupted_or_completion_unrecorded"
+                )
+                self.assertEqual(execution["execution_id"], execution_id)
+                self.assertEqual(execution["child_liveness"], "present_or_reused")
+            finally:
+                process.stdin.write("x")
+                process.stdin.flush()
+
+    def test_continue_reports_unknown_liveness_without_posix_locks(self) -> None:
+        self.assertEqual(self.start(), 0)
+        with (
+            patch("eng_lifecycle.evidence.fcntl", None),
+            redirect_stderr(io.StringIO()),
+            monitor_execution(
+                git_dir(self.repo), "c" * 32, "review", self.repo, self.feature, "now"
+            ),
+        ):
+            status, report = self.continue_feature()
+        self.assertEqual(status, 0)
+        self.assertEqual(
+            report["unfinished_executions"][0]["classification"], "liveness_unknown"
+        )
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX locks")
+    def test_execution_status_remains_available_during_git_operation(self) -> None:
+        self.assertEqual(self.start(), 0)
+        git_directory = git_dir(self.repo)
+        with monitor_execution(
+            git_directory, "d" * 32, "commit", self.repo, self.feature, "now"
+        ):
+            (git_directory / "index.lock").write_text("", encoding="utf-8")
+            output = io.StringIO()
+            with redirect_stdout(output):
+                result = main(
+                    [
+                        "execution-status",
+                        "--repo",
+                        str(self.repo),
+                        "--feature",
+                        self.feature,
+                    ]
+                )
+        self.assertEqual(result, 0)
+        report = json.loads(output.getvalue())
+        self.assertEqual(
+            report["unfinished_executions"][0]["classification"], "running"
+        )
 
     def test_checkpoint_saves_and_retrieves_uncommitted_work(self) -> None:
         self.assertEqual(self.start(), 0)
@@ -2674,6 +2849,14 @@ print(json.dumps(report, sort_keys=True))
         with patch("eng_lifecycle.cli.run_command", side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
                 self.review()
+        status, report = self.continue_feature()
+        self.assertEqual(status, 0)
+        interrupted = report["unfinished_executions"]
+        self.assertEqual(len(interrupted), 1)
+        self.assertEqual(interrupted[0]["command"], "review")
+        self.assertEqual(
+            interrupted[0]["classification"], "interrupted_or_completion_unrecorded"
+        )
         self.assertEqual(self.approve(criteria), 2)
         self.assertEqual(
             main(
