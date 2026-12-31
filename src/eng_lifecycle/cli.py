@@ -1008,13 +1008,6 @@ def cmd_commit(args: argparse.Namespace) -> int:
         if "formatting_gate" in config.raw
         else []
     )
-    checks = config.gate_commands("commit_gate")
-    for check in checks:
-        if check.authorization and check.authorization not in args.authorize:
-            raise LifecycleError(
-                f"Commit check requires authorization: {check.authorization}"
-            )
-
     existing = run_git(root, ["diff", "--cached", "--quiet"], check=False)
     if existing.returncode != 0:
         raise LifecycleError("Refusing scoped commit with existing staged changes")
@@ -1047,10 +1040,33 @@ def cmd_commit(args: argparse.Namespace) -> int:
 
     staged_tree = run_git(root, ["write-tree"]).stdout.strip()
     base_commit = head_commit(root)
-    gate_results, failed_command, snapshot_error = run_commit_checks(
-        root, base_commit, staged_tree, checks
-    )
+    try:
+        (
+            gate_results,
+            failed_command,
+            snapshot_error,
+            candidate,
+            policy_sha256,
+            commit_hook,
+        ) = run_commit_checks(
+            root,
+            base_commit,
+            staged_tree,
+            args.message,
+            args.authorize,
+            formatting_checks,
+        )
+    except (GitError, LifecycleError) as error:
+        try:
+            restore_failed_commit_index(root, base_commit, staged_tree)
+        except (GitError, LifecycleError) as recovery_error:
+            raise LifecycleError(
+                f"{error}; staged candidate was preserved because index recovery "
+                f"could not be completed: {recovery_error}"
+            ) from error
+        raise
     if failed_command is not None:
+        restore_failed_commit_index(root, base_commit, staged_tree)
         print(
             json_text(
                 {
@@ -1059,51 +1075,68 @@ def cmd_commit(args: argparse.Namespace) -> int:
                     "failed_command": failed_command,
                     "formatting_gate": formatting_results,
                     "checks": gate_results,
+                    "commit_hook": commit_hook,
+                    "index_restored": True,
                 }
             ),
             file=sys.stderr,
         )
         raise LifecycleError(f"Commit gate failed: {' '.join(failed_command)}")
     if snapshot_error is not None:
+        restore_failed_commit_index(root, base_commit, staged_tree)
         print(
             json_text(
                 {
                     "candidate_created": False,
-                    "failed_gate": "commit_gate_snapshot",
+                    "failed_gate": (
+                        "commit_hook"
+                        if commit_hook is not None and commit_hook["exit_code"] != 0
+                        else "commit_gate_snapshot"
+                    ),
                     "formatting_gate": formatting_results,
                     "checks": gate_results,
+                    "commit_hook": commit_hook,
                     "error": snapshot_error,
+                    "index_restored": True,
                 }
             ),
             file=sys.stderr,
         )
         raise LifecycleError(snapshot_error)
+    if candidate is None or policy_sha256 is None:
+        restore_failed_commit_index(root, base_commit, staged_tree)
+        raise LifecycleError("Commit verification did not produce a candidate")
     if head_commit(root) != base_commit:
         raise LifecycleError("The feature branch changed during commit verification")
     if run_git(root, ["write-tree"]).stdout.strip() != staged_tree:
         raise LifecycleError("Commit gate changed the staged snapshot")
 
-    run_git(
-        root,
-        [
-            "commit",
-            "-m",
-            args.message,
-            "-m",
-            "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>",
-        ],
-        check=True,
-        capture_output=True,
-    )
-    candidate = head_commit(root)
+    try:
+        run_git(
+            root,
+            ["update-ref", f"refs/heads/{branch}", candidate, base_commit],
+        )
+    except GitError as error:
+        try:
+            restore_failed_commit_index(root, base_commit, staged_tree)
+        except (GitError, LifecycleError) as recovery_error:
+            raise LifecycleError(
+                f"Candidate reference update failed: {error}; staged candidate was "
+                f"preserved because index recovery could not be completed: "
+                f"{recovery_error}"
+            ) from error
+        raise LifecycleError(f"Candidate reference update failed: {error}") from error
+    if head_commit(root) != candidate or candidate_tree(root) != staged_tree:
+        raise LifecycleError("Created candidate does not match the verified snapshot")
     record = {
         "schema": 1,
         "branch": branch,
         "candidate_commit": candidate,
-        "candidate_tree": candidate_tree(root),
-        "quality_policy_sha256": sha256_bytes(config.policy_bytes()),
+        "candidate_tree": staged_tree,
+        "quality_policy_sha256": policy_sha256,
         "formatting_gate": formatting_results,
         "commit_gate": gate_results,
+        "commit_hook": commit_hook,
         "handoff": handoff,
     }
     record_hash = write_json(storage(root, branch) / "commit.json", record)
@@ -1115,6 +1148,7 @@ def cmd_commit(args: argparse.Namespace) -> int:
                 "branch": branch,
                 "formatting_gate": formatting_results,
                 "commit_gate": gate_results,
+                "commit_hook": commit_hook,
                 "metadata_sha256": record_hash,
             }
         )
@@ -1291,11 +1325,23 @@ def run_commit_checks(
     root: Path,
     base_commit: str,
     staged_tree: str,
-    checks: list[Check],
-) -> tuple[list[dict[str, object]], list[str] | None, str | None]:
+    message: str,
+    authorized: list[str],
+    formatting_checks: list[Check],
+) -> tuple[
+    list[dict[str, object]],
+    list[str] | None,
+    str | None,
+    str | None,
+    str | None,
+    dict[str, object] | None,
+]:
     results: list[dict[str, object]] = []
     failed_command = None
     snapshot_error = None
+    candidate_commit = None
+    policy_sha256 = None
+    commit_hook = None
     with tempfile.TemporaryDirectory(prefix="eng-lifecycle-verify-") as temporary:
         verification_root = Path(temporary) / "candidate"
         run_git(
@@ -1307,37 +1353,137 @@ def run_commit_checks(
                 verification_root,
                 ["read-tree", "-m", "-u", base_commit, staged_tree],
             )
-            for check in checks:
-                result = run_command(verification_root, check.argv)
-                results.append(result)
-                if result["exit_code"] != 0:
-                    failed_command = check.argv
-                    break
-                if (
-                    run_git(verification_root, ["write-tree"]).stdout.strip()
-                    != staged_tree
-                ):
-                    snapshot_error = (
-                        "Commit verification changed the verification snapshot index"
+            try:
+                candidate_config = load_config(verification_root)
+            except LifecycleError as error:
+                snapshot_error = (
+                    f"Unable to load lifecycle policy from candidate snapshot: {error}"
+                )
+                candidate_config = None
+            if candidate_config is not None:
+                candidate_formatting_checks = (
+                    candidate_config.gate_commands("formatting_gate")
+                    if "formatting_gate" in candidate_config.raw
+                    else []
+                )
+                if [
+                    (check.argv, check.authorization) for check in formatting_checks
+                ] != [
+                    (check.argv, check.authorization)
+                    for check in candidate_formatting_checks
+                ]:
+                    snapshot_error = "Formatting gate configuration differs from the candidate policy"
+                checks = candidate_config.gate_commands("commit_gate")
+                missing_authorizations = sorted(
+                    {
+                        check.authorization
+                        for check in checks
+                        if check.authorization and check.authorization not in authorized
+                    }
+                )
+                if missing_authorizations:
+                    snapshot_error = "Commit gate requires authorization: " + ", ".join(
+                        missing_authorizations
                     )
-                    break
-                changed = run_git(verification_root, ["diff", "--quiet"], check=False)
-                if changed.returncode == 1:
-                    snapshot_error = (
-                        "Commit verification changed tracked files in its snapshot"
+                policy_sha256 = sha256_bytes(candidate_config.policy_bytes())
+                if snapshot_error is None:
+                    for check in checks:
+                        result = run_command(verification_root, check.argv)
+                        results.append(result)
+                        if result["exit_code"] != 0:
+                            failed_command = check.argv
+                            break
+                        if head_commit(verification_root) != base_commit:
+                            snapshot_error = (
+                                "Commit verification changed the snapshot HEAD"
+                            )
+                            break
+                        if (
+                            run_git(verification_root, ["write-tree"]).stdout.strip()
+                            != staged_tree
+                        ):
+                            snapshot_error = "Commit verification changed the verification snapshot index"
+                            break
+                        changed = run_git(
+                            verification_root, ["diff", "--quiet"], check=False
+                        )
+                        if changed.returncode == 1:
+                            snapshot_error = "Commit verification changed tracked files in its snapshot"
+                            break
+                        if changed.returncode != 0:
+                            snapshot_error = "Unable to inspect tracked files in the verification snapshot"
+                            break
+                if snapshot_error is None and failed_command is None:
+                    hook_command = ["git"]
+                    hooks_path = run_git(
+                        root,
+                        ["config", "--path", "--get", "core.hooksPath"],
+                        check=False,
                     )
-                    break
-                if changed.returncode != 0:
-                    snapshot_error = (
-                        "Unable to inspect tracked files in the verification snapshot"
-                    )
-                    break
+                    if hooks_path.returncode == 0:
+                        configured_path = Path(hooks_path.stdout.rstrip("\n"))
+                        if not configured_path.is_absolute():
+                            candidate_path = verification_root / configured_path
+                            configured_path = (
+                                candidate_path
+                                if candidate_path.exists()
+                                else root / configured_path
+                            )
+                        hook_command.extend(
+                            ["-c", f"core.hooksPath={configured_path.resolve()}"]
+                        )
+                    elif hooks_path.returncode != 1:
+                        snapshot_error = "Unable to resolve configured Git hooks path"
+                    if snapshot_error is None:
+                        hook_command.extend(
+                            [
+                                "commit",
+                                "-m",
+                                message,
+                                "-m",
+                                "Co-authored-by: Copilot "
+                                "<223556219+Copilot@users.noreply.github.com>",
+                            ]
+                        )
+                        commit_hook = run_command(verification_root, hook_command)
+                        if commit_hook["exit_code"] != 0:
+                            snapshot_error = (
+                                "Git commit hook failed in candidate snapshot"
+                            )
+                        else:
+                            candidate_commit = head_commit(verification_root)
+                            parent = run_git(
+                                verification_root, ["rev-parse", "HEAD^"]
+                            ).stdout.strip()
+                            if parent != base_commit:
+                                snapshot_error = "Temporary candidate does not have the expected base"
+                            elif candidate_tree(verification_root) != staged_tree:
+                                snapshot_error = "Git commit hooks changed the verified candidate snapshot"
         finally:
             run_git(
                 root,
                 ["worktree", "remove", "--force", str(verification_root)],
             )
-    return results, failed_command, snapshot_error
+    return (
+        results,
+        failed_command,
+        snapshot_error,
+        candidate_commit,
+        policy_sha256,
+        commit_hook,
+    )
+
+
+def restore_failed_commit_index(root: Path, base_commit: str, staged_tree: str) -> None:
+    if head_commit(root) != base_commit:
+        raise LifecycleError(
+            "Feature branch moved during verification; preserving staged candidate"
+        )
+    if run_git(root, ["write-tree"]).stdout.strip() != staged_tree:
+        raise LifecycleError(
+            "Staged candidate changed during verification; preserving staged changes"
+        )
+    run_git(root, ["read-tree", base_commit])
 
 
 def cmd_review(args: argparse.Namespace) -> int:

@@ -2002,8 +2002,130 @@ print(json.dumps(report, sort_keys=True))
             run("git", "show", ":README.md", cwd=self.repo).stdout, "initial\n"
         )
         self.assertEqual(
-            run("git", "show", ":feature.py", cwd=self.repo).stdout,
-            "value = 1\n",
+            run(
+                "git", "diff", "--cached", "--quiet", check=False, cwd=self.repo
+            ).returncode,
+            0,
+        )
+        self.assertEqual(source.read_text(encoding="utf-8"), "value = 1\n")
+        self.assertFalse((storage(self.repo, self.feature) / "commit.json").exists())
+
+    def test_failed_commit_gate_can_be_retried_without_losing_work(self) -> None:
+        self.assertEqual(self.start(), 0)
+        source = self.repo / "feature.py"
+        source.write_text("candidate\n", encoding="utf-8")
+        config_path = self.repo / ".github" / "lifecycle.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["commit_gate"] = {
+            "commands": [
+                [
+                    "python3",
+                    "-c",
+                    "print('first attempt failed'); raise SystemExit(5)",
+                ]
+            ]
+        }
+        config_path.write_text(
+            json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
+        )
+
+        error = io.StringIO()
+        with redirect_stderr(error):
+            self.assertEqual(
+                self.commit_paths("feature.py", ".github/lifecycle.json"), 2
+            )
+        self.assertIn("first attempt failed", error.getvalue())
+        self.assertEqual(source.read_text(encoding="utf-8"), "candidate\n")
+        self.assertEqual(
+            run(
+                "git", "diff", "--cached", "--quiet", check=False, cwd=self.repo
+            ).returncode,
+            0,
+        )
+
+        config["commit_gate"] = {"commands": ["python3 -c \"print('retry passed')\""]}
+        config_path.write_text(
+            json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
+        )
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(
+                self.commit_paths("feature.py", ".github/lifecycle.json"), 0
+            )
+        self.assertIn("retry passed", output.getvalue())
+        self.assertEqual(
+            run("git", "show", "HEAD:feature.py", cwd=self.repo).stdout,
+            "candidate\n",
+        )
+
+    def test_commit_gate_uses_policy_from_candidate_snapshot(self) -> None:
+        config_path = self.repo / ".github" / "lifecycle.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["commit_gate"] = {
+            "commands": [
+                [
+                    "python3",
+                    "-c",
+                    "print('candidate policy failed'); raise SystemExit(4)",
+                ]
+            ]
+        }
+        config_path.write_text(
+            json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
+        )
+        run("git", "add", ".github/lifecycle.json", cwd=self.repo)
+        run("git", "commit", "-m", "Configure candidate policy", cwd=self.repo)
+        run("git", "push", "origin", "develop", cwd=self.repo)
+        self.assertEqual(self.start(), 0)
+
+        config["commit_gate"] = {
+            "commands": [
+                [
+                    "python3",
+                    "-c",
+                    "print('worktree-only policy passed')",
+                ]
+            ]
+        }
+        config_path.write_text(
+            json.dumps(config, sort_keys=True, indent=2), encoding="utf-8"
+        )
+        source = self.repo / "feature.py"
+        source.write_text("candidate\n", encoding="utf-8")
+        checkpoint_result, _ = self.checkpoint(
+            path_dispositions=(
+                {
+                    "worktree": str(self.repo.resolve()),
+                    "path": ".github/lifecycle.json",
+                    "task": "test-feature",
+                    "disposition": "preserve",
+                    "reason": "Preserve an unstaged lifecycle policy edit",
+                },
+            )
+        )
+        self.assertEqual(checkpoint_result, 0)
+        before = run("git", "rev-parse", "HEAD", cwd=self.repo).stdout
+        error = io.StringIO()
+        with redirect_stderr(error):
+            result = main(
+                [
+                    "commit",
+                    "--repo",
+                    str(self.repo),
+                    "--message",
+                    "Add feature",
+                    "--path",
+                    "feature.py",
+                ]
+            )
+
+        self.assertEqual(result, 2)
+        self.assertIn("candidate policy failed", error.getvalue())
+        self.assertNotIn("worktree-only policy passed", error.getvalue())
+        self.assertEqual(run("git", "rev-parse", "HEAD", cwd=self.repo).stdout, before)
+        self.assertIn(
+            "worktree-only policy passed",
+            config_path.read_text(encoding="utf-8"),
         )
         self.assertFalse((storage(self.repo, self.feature) / "commit.json").exists())
 
@@ -2091,6 +2213,41 @@ print(json.dumps(report, sort_keys=True))
             sum(line.startswith("worktree ") for line in worktrees.stdout.splitlines()),
             1,
         )
+
+    def test_commit_hook_cannot_change_verified_candidate_snapshot(self) -> None:
+        self.assertEqual(self.start(), 0)
+        source = self.repo / "feature.py"
+        source.write_text("candidate\n", encoding="utf-8")
+        hooks = self.repo / ".githooks"
+        hooks.mkdir()
+        hook = hooks / "pre-commit"
+        hook.write_text(
+            "#!/bin/sh\nprintf 'hook changed candidate\\n' > feature.py\ngit add feature.py\n",
+            encoding="utf-8",
+        )
+        hook.chmod(0o755)
+        run("git", "config", "core.hooksPath", ".githooks", cwd=self.repo)
+        before = run("git", "rev-parse", "HEAD", cwd=self.repo).stdout
+
+        error = io.StringIO()
+        with redirect_stderr(error):
+            result = self.commit_paths("feature.py")
+
+        self.assertEqual(result, 2)
+        self.assertIn(
+            "Git commit hooks changed the verified candidate snapshot",
+            error.getvalue(),
+        )
+        self.assertIn('"candidate_created": false', error.getvalue())
+        self.assertEqual(run("git", "rev-parse", "HEAD", cwd=self.repo).stdout, before)
+        self.assertEqual(source.read_text(encoding="utf-8"), "candidate\n")
+        self.assertEqual(
+            run(
+                "git", "diff", "--cached", "--quiet", check=False, cwd=self.repo
+            ).returncode,
+            0,
+        )
+        self.assertFalse((storage(self.repo, self.feature) / "commit.json").exists())
 
     def test_scoped_commit_prepares_metadata_from_staged_inputs(self) -> None:
         self.assertEqual(self.start(), 0)
