@@ -788,7 +788,7 @@ def cmd_continue(args: argparse.Namespace) -> int:
                 "workspace_audit": workspace_summary,
                 "latest_checkpoint": checkpoint,
                 "unfinished_executions": unfinished_executions(
-                    git_dir(root), branch, getattr(args, "execution_id", None)
+                    git_dir(root), root, branch, getattr(args, "execution_id", None)
                 ),
             }
         )
@@ -806,7 +806,7 @@ def cmd_execution_status(args: argparse.Namespace) -> int:
                 "repository": str(root),
                 "branch": args.feature,
                 "unfinished_executions": unfinished_executions(
-                    git_dir(root), args.feature, None
+                    git_dir(root), root, args.feature, None
                 ),
             }
         )

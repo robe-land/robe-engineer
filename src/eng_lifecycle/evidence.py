@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -13,8 +15,6 @@ from contextvars import ContextVar
 from datetime import UTC, datetime, timezone
 from pathlib import Path
 from typing import Any
-
-from .config import LifecycleError
 
 try:
     import fcntl
@@ -95,35 +95,129 @@ def observe_child(pid: int | None) -> None:
         write_json(record_path, record)
 
 
+def valid_timestamp(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        timestamp = datetime.fromisoformat(value)
+        return timestamp.tzinfo is not None and timestamp.utcoffset() is not None
+    except (ValueError, OverflowError):
+        return False
+
+
+def valid_running_record(record: object, execution_id: str, repository: Path) -> bool:
+    if not isinstance(record, dict):
+        return False
+    feature = record.get("feature")
+    child = record.get("child")
+    return (
+        re.fullmatch(r"[0-9a-f]{32}", execution_id) is not None
+        and type(record.get("schema")) is int
+        and record["schema"] == 1
+        and record.get("execution_id") == execution_id
+        and isinstance(record.get("command"), str)
+        and bool(record["command"].strip())
+        and record.get("repository") == str(repository)
+        and "feature" in record
+        and (feature is None or (isinstance(feature, str) and bool(feature.strip())))
+        and valid_timestamp(record.get("started_at"))
+        and type(record.get("coordinator_pid")) is int
+        and record["coordinator_pid"] > 0
+        and "child" in record
+        and (
+            child is None
+            or (
+                isinstance(child, dict)
+                and type(child.get("pid")) is int
+                and 0 < child["pid"] <= 2**31 - 1
+                and valid_timestamp(child.get("observed_at"))
+            )
+        )
+    )
+
+
+def completion_event_status(
+    path: Path, record: dict[str, Any]
+) -> tuple[bool, str | None]:
+    try:
+        event = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return False, None
+    except (OSError, UnicodeError, ValueError, RecursionError) as error:
+        return False, f"Cannot read completion event {path}: {error}"
+    if not isinstance(event, dict):
+        return False, f"Invalid completion event: {path}"
+    duration = event.get("duration_seconds")
+    exit_code = event.get("exit_code")
+    if not (
+        type(event.get("schema")) is int
+        and event["schema"] == 1
+        and event.get("event_id") == record["execution_id"]
+        and event.get("execution_id") == record["execution_id"]
+        and all(
+            key in event and event[key] == record[key]
+            for key in ("command", "repository", "feature", "started_at")
+        )
+        and valid_timestamp(event.get("ended_at"))
+        and type(duration) in (int, float)
+        and (type(duration) is int or math.isfinite(duration))
+        and duration >= 0
+        and type(exit_code) is int
+        and event.get("outcome") == ("succeeded" if exit_code == 0 else "failed")
+        and (event.get("error") is None or isinstance(event["error"], str))
+        and "error" in event
+    ):
+        return False, f"Invalid or mismatched completion event: {path}"
+    return True, None
+
+
 def unfinished_executions(
-    repo_git_dir: Path, feature: str, current_execution_id: str | None
+    repo_git_dir: Path,
+    repository: Path,
+    feature: str,
+    current_execution_id: str | None,
 ) -> list[dict[str, Any]]:
     directory = repo_git_dir / "engineering-lifecycle-running"
     events = repo_git_dir / "engineering-lifecycle-events"
     executions = []
     for path in sorted(directory.glob("*.json")):
         execution_id = path.stem
-        if execution_id == current_execution_id or (events / path.name).exists():
+        if execution_id == current_execution_id:
             continue
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as error:
-            raise LifecycleError(
-                f"Invalid lifecycle execution record: {path}"
-            ) from error
-        if not isinstance(record, dict) or record.get("execution_id") != execution_id:
-            raise LifecycleError(f"Invalid lifecycle execution record: {path}")
-        if record.get("feature") != feature:
+        except (OSError, UnicodeError, ValueError, RecursionError) as error:
+            executions.append(
+                {
+                    "execution_id": execution_id,
+                    "classification": "invalid_running_record",
+                    "error": f"Cannot read lifecycle execution record {path}: {error}",
+                }
+            )
+            continue
+        if isinstance(record, dict) and "feature" in record:
+            recorded_feature = record["feature"]
+            if (recorded_feature is None or isinstance(recorded_feature, str)) and (
+                recorded_feature != feature
+            ):
+                continue
+        if not valid_running_record(record, execution_id, repository):
+            executions.append(
+                {
+                    "execution_id": execution_id,
+                    "classification": "invalid_running_record",
+                    "error": f"Invalid lifecycle execution record: {path}",
+                }
+            )
+            continue
+        completed, completion_error = completion_event_status(
+            events / path.name, record
+        )
+        if completed:
             continue
         child = record.get("child")
         child_liveness = None
         if child is not None:
-            if (
-                not isinstance(child, dict)
-                or type(child.get("pid")) is not int
-                or child["pid"] <= 0
-            ):
-                raise LifecycleError(f"Invalid lifecycle child process record: {path}")
             if os.name != "posix":
                 child_liveness = "unknown"
             else:
@@ -135,25 +229,43 @@ def unfinished_executions(
                     child_liveness = "permission_denied"
                 else:
                     child_liveness = "present_or_reused"
-        with (directory / f"{execution_id}.lock").open("r+", encoding="utf-8") as lock:
-            if fcntl is None:
-                classification = "liveness_unknown"
-            else:
-                try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    classification = "running"
+        lock_path = directory / f"{execution_id}.lock"
+        try:
+            with lock_path.open("r+", encoding="utf-8") as lock:
+                if fcntl is None:
+                    classification = "liveness_unknown"
                 else:
-                    classification = "interrupted_or_completion_unrecorded"
-                    fcntl.flock(lock, fcntl.LOCK_UN)
-        if not (events / path.name).exists():
+                    try:
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        classification = "running"
+                    else:
+                        classification = "interrupted_or_completion_unrecorded"
+                        fcntl.flock(lock, fcntl.LOCK_UN)
+        except OSError as error:
             executions.append(
                 {
                     **record,
-                    "classification": classification,
-                    "child_liveness": child_liveness,
+                    "classification": "invalid_lock",
+                    "error": f"Cannot inspect lifecycle execution lock {lock_path}: {error}",
                 }
             )
+            continue
+        completed, completion_error = completion_event_status(
+            events / path.name, record
+        )
+        if completed:
+            continue
+        execution = {
+            **record,
+            "classification": classification,
+            "child_liveness": child_liveness,
+        }
+        if completion_error is not None:
+            execution["classification"] = "invalid_completion_event"
+            execution["coordinator_liveness"] = classification
+            execution["error"] = completion_error
+        executions.append(execution)
     return executions
 
 

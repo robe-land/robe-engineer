@@ -854,6 +854,12 @@ Current retrieval is limited to:
   event was recorded. The latter does not establish why completion is missing.
   On platforms without POSIX locking, the CLI warns that liveness monitoring is
   unavailable and reports unfinished invocations as `liveness_unknown`.
+  Malformed running state, missing or unreadable locks, and invalid or
+  mismatched completion events are reported as `invalid_running_record`,
+  `invalid_lock`, and `invalid_completion_event`, respectively; an invalid
+  completion event does not hide the invocation. An unreadable running record
+  cannot be attributed to a branch and is reported alongside the requested
+  branch's results.
 - `execution-status --feature BRANCH`: the same unfinished-invocation report,
   even when an unfinished Git operation prevents `continue`.
 - `status --feature BRANCH --criteria ...`: validity of the current approval.
@@ -872,7 +878,8 @@ its PID can leave the child unknown. Git and GitHub subprocesses and
 uninstrumented commands are not covered by this child observation. Inspect
 unfinished work before taking action; monitoring does not terminate
 processes, retry checks, confer readiness, or change the separate post-approval
-integration recovery rules.
+integration recovery rules. An interruption before the initial execution state
+is written cannot be reported.
 
 There is no CLI command or API to list/search historical lifecycle records by
 lifecycle, work item, candidate, branch, or repository. Those fields are

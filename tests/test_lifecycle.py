@@ -457,7 +457,7 @@ print(json.dumps(report, sort_keys=True))
                 "review",
                 self.repo,
                 self.feature,
-                "now",
+                "2026-01-01T00:00:00+00:00",
             ):
                 results.append(
                     run_command(
@@ -475,7 +475,20 @@ print(json.dumps(report, sort_keys=True))
                     git_directory
                     / "engineering-lifecycle-events"
                     / f"{execution_id}.json",
-                    {"execution_id": execution_id},
+                    {
+                        "schema": 1,
+                        "event_id": execution_id,
+                        "execution_id": execution_id,
+                        "command": "review",
+                        "repository": str(self.repo),
+                        "feature": self.feature,
+                        "started_at": "2026-01-01T00:00:00+00:00",
+                        "ended_at": "2026-01-01T00:00:01+00:00",
+                        "duration_seconds": 1,
+                        "outcome": "succeeded",
+                        "exit_code": 0,
+                        "error": None,
+                    },
                 )
 
         with patch("eng_lifecycle.evidence.write_json", side_effect=capture_write):
@@ -520,7 +533,7 @@ print(json.dumps(report, sort_keys=True))
             "        print('child-started', flush=True)\n"
             "evidence.observe_child = notify\n"
             "with evidence.monitor_execution(Path(sys.argv[1]), sys.argv[2], 'review', "
-            "Path(sys.argv[3]), sys.argv[4], 'now'):\n"
+            "Path(sys.argv[3]), sys.argv[4], '2026-01-01T00:00:00+00:00'):\n"
             "    evidence.run_command(Path(sys.argv[3]), "
             "[sys.executable, '-c', 'import sys; sys.stdin.read(1)'])\n"
         )
@@ -566,7 +579,12 @@ print(json.dumps(report, sort_keys=True))
             patch("eng_lifecycle.evidence.fcntl", None),
             redirect_stderr(io.StringIO()),
             monitor_execution(
-                git_dir(self.repo), "c" * 32, "review", self.repo, self.feature, "now"
+                git_dir(self.repo),
+                "c" * 32,
+                "review",
+                self.repo,
+                self.feature,
+                "2026-01-01T00:00:00+00:00",
             ),
         ):
             status, report = self.continue_feature()
@@ -580,7 +598,12 @@ print(json.dumps(report, sort_keys=True))
         self.assertEqual(self.start(), 0)
         git_directory = git_dir(self.repo)
         with monitor_execution(
-            git_directory, "d" * 32, "commit", self.repo, self.feature, "now"
+            git_directory,
+            "d" * 32,
+            "commit",
+            self.repo,
+            self.feature,
+            "2026-01-01T00:00:00+00:00",
         ):
             (git_directory / "index.lock").write_text("", encoding="utf-8")
             output = io.StringIO()
@@ -598,6 +621,143 @@ print(json.dumps(report, sort_keys=True))
         report = json.loads(output.getvalue())
         self.assertEqual(
             report["unfinished_executions"][0]["classification"], "running"
+        )
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX locks")
+    def test_invalid_completion_event_does_not_hide_unfinished_execution(self) -> None:
+        self.assertEqual(self.start(), 0)
+        git_directory = git_dir(self.repo)
+        execution_id = "e" * 32
+        event_path = (
+            git_directory / "engineering-lifecycle-events" / f"{execution_id}.json"
+        )
+        event_path.parent.mkdir(parents=True, exist_ok=True)
+        event = {
+            "schema": 1,
+            "event_id": execution_id,
+            "execution_id": execution_id,
+            "command": "review",
+            "repository": str(self.repo),
+            "feature": self.feature,
+            "started_at": "2026-01-01T00:00:00+00:00",
+            "ended_at": "2026-01-01T00:00:01+00:00",
+            "duration_seconds": 1,
+            "outcome": "failed",
+            "exit_code": 2,
+            "error": "check failed",
+        }
+        with monitor_execution(
+            git_directory,
+            execution_id,
+            "review",
+            self.repo,
+            self.feature,
+            "2026-01-01T00:00:00+00:00",
+        ):
+            for contents in (
+                b"\xff",
+                b'{"execution_id": "wrong"}',
+                json.dumps({**event, "repository": "/other"}).encode(),
+                json.dumps({**event, "feature": "feature/other"}).encode(),
+                json.dumps({**event, "outcome": "succeeded"}).encode(),
+            ):
+                with self.subTest(contents=contents):
+                    event_path.write_bytes(contents)
+                    status, report = self.continue_feature()
+                    self.assertEqual(status, 0)
+                    execution = report["unfinished_executions"][0]
+                    self.assertEqual(
+                        execution["classification"], "invalid_completion_event"
+                    )
+                    self.assertEqual(execution["coordinator_liveness"], "running")
+                    self.assertIn("completion event", execution["error"])
+            write_json(event_path, event)
+            status, report = self.continue_feature()
+            self.assertEqual(status, 0)
+            self.assertEqual(report["unfinished_executions"], [])
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX locks")
+    def test_invalid_running_state_is_reported_without_hiding_other_work(self) -> None:
+        self.assertEqual(self.start(), 0)
+        git_directory = git_dir(self.repo)
+        invalid_id = "e" * 32
+        valid_id = "f" * 32
+        directory = git_directory / "engineering-lifecycle-running"
+        with (
+            monitor_execution(
+                git_directory,
+                invalid_id,
+                "review",
+                self.repo,
+                self.feature,
+                "2026-01-01T00:00:00+00:00",
+            ),
+            monitor_execution(
+                git_directory,
+                valid_id,
+                "commit",
+                self.repo,
+                self.feature,
+                "2026-01-01T00:00:00+00:00",
+            ),
+        ):
+            invalid_path = directory / f"{invalid_id}.json"
+            original = json.loads(invalid_path.read_text(encoding="utf-8"))
+            malformed_records = (
+                b"\xff",
+                json.dumps({**original, "schema": 2}).encode(),
+                json.dumps(
+                    {key: value for key, value in original.items() if key != "feature"}
+                ).encode(),
+                json.dumps({**original, "coordinator_pid": "123"}).encode(),
+                json.dumps({**original, "execution_id": valid_id}).encode(),
+                json.dumps({**original, "repository": "/other"}).encode(),
+                json.dumps({**original, "started_at": "now"}).encode(),
+                json.dumps(
+                    {
+                        **original,
+                        "child": {
+                            "pid": 2**100,
+                            "observed_at": "2026-01-01T00:00:00+00:00",
+                        },
+                    }
+                ).encode(),
+            )
+            for contents in malformed_records:
+                with self.subTest(contents=contents):
+                    invalid_path.write_bytes(contents)
+                    status, report = self.continue_feature()
+                    self.assertEqual(status, 0)
+                    executions = {
+                        entry["execution_id"]: entry
+                        for entry in report["unfinished_executions"]
+                    }
+                    self.assertEqual(
+                        executions[invalid_id]["classification"],
+                        "invalid_running_record",
+                    )
+                    self.assertEqual(executions[valid_id]["classification"], "running")
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX locks")
+    def test_missing_execution_lock_is_reported_explicitly(self) -> None:
+        self.assertEqual(self.start(), 0)
+        git_directory = git_dir(self.repo)
+        execution_id = "e" * 32
+        with monitor_execution(
+            git_directory,
+            execution_id,
+            "review",
+            self.repo,
+            self.feature,
+            "2026-01-01T00:00:00+00:00",
+        ):
+            (
+                git_directory / "engineering-lifecycle-running" / f"{execution_id}.lock"
+            ).unlink()
+            status, report = self.continue_feature()
+        self.assertEqual(status, 0)
+        self.assertEqual(
+            report["unfinished_executions"][0]["classification"], "invalid_lock"
         )
 
     def test_checkpoint_saves_and_retrieves_uncommitted_work(self) -> None:
