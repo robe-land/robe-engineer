@@ -19,9 +19,11 @@ from .approval import read_json
 from .config import Check, LifecycleConfig, LifecycleError, load_config
 from .evidence import (
     feature_storage_dir,
+    monitor_execution,
     run_command,
     sha256_bytes,
     sha256_json,
+    unfinished_executions,
     write_json,
 )
 from .handoff import (
@@ -785,6 +787,27 @@ def cmd_continue(args: argparse.Namespace) -> int:
                 "ownership_verified": ownership_verified,
                 "workspace_audit": workspace_summary,
                 "latest_checkpoint": checkpoint,
+                "unfinished_executions": unfinished_executions(
+                    git_dir(root), root, branch, getattr(args, "execution_id", None)
+                ),
+            }
+        )
+    )
+    return 0
+
+
+def cmd_execution_status(args: argparse.Namespace) -> int:
+    root = repository_root(Path(args.repo))
+    if not args.feature.strip():
+        raise LifecycleError("Feature identifier may not be empty")
+    print(
+        json_text(
+            {
+                "repository": str(root),
+                "branch": args.feature,
+                "unfinished_executions": unfinished_executions(
+                    git_dir(root), root, args.feature, None
+                ),
             }
         )
     )
@@ -2053,6 +2076,11 @@ def build_parser() -> argparse.ArgumentParser:
     continue_feature.add_argument("--feature", required=True)
     continue_feature.set_defaults(handler=cmd_continue)
 
+    execution_status = sub.add_parser("execution-status")
+    execution_status.add_argument("--repo", default=".")
+    execution_status.add_argument("--feature", required=True)
+    execution_status.set_defaults(handler=cmd_execution_status)
+
     checkpoint = sub.add_parser("checkpoint")
     checkpoint.add_argument("--repo", default=".")
     checkpoint.add_argument("--feature", required=True)
@@ -2142,14 +2170,7 @@ _INSTRUMENTED_COMMANDS = frozenset(
 )
 
 
-def record_execution_event(
-    args: argparse.Namespace,
-    started_at: str,
-    started: float,
-    exit_code: int,
-    error: str | None,
-) -> None:
-    root = repository_root(Path(args.repo))
+def execution_feature(root: Path, args: argparse.Namespace) -> str | None:
     feature = getattr(args, "feature", None)
     if not feature:
         branch = run_git(
@@ -2165,6 +2186,18 @@ def record_execution_event(
             raise LifecycleError(
                 "Unable to identify the branch for execution telemetry"
             )
+    return feature
+
+
+def record_execution_event(
+    args: argparse.Namespace,
+    started_at: str,
+    started: float,
+    exit_code: int,
+    error: str | None,
+) -> None:
+    root = repository_root(Path(args.repo))
+    feature = execution_feature(root, args)
     event_id = getattr(args, "execution_id", None)
     if not isinstance(event_id, str) or not event_id:
         event_id = uuid4().hex
@@ -2195,13 +2228,7 @@ def record_execution_event(
     )
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    if args.command in _INSTRUMENTED_COMMANDS:
-        args.execution_id = uuid4().hex
-    started_at = datetime.now(timezone.utc).isoformat()
-    started = time.monotonic()
+def execute(args: argparse.Namespace, started_at: str, started: float) -> int:
     error_message = None
     try:
         result = args.handler(args)
@@ -2223,6 +2250,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     if error_message is not None:
         print(f"ERROR: {error_message}", file=sys.stderr)
     return result
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    started_at = datetime.now(timezone.utc).isoformat()
+    started = time.monotonic()
+    if args.command not in _INSTRUMENTED_COMMANDS:
+        return execute(args, started_at, started)
+    args.execution_id = uuid4().hex
+    try:
+        root = repository_root(Path(args.repo))
+        feature = execution_feature(root, args)
+        with monitor_execution(
+            git_dir(root), args.execution_id, args.command, root, feature, started_at
+        ):
+            return execute(args, started_at, started)
+    except (LifecycleError, GitError, OSError, UnicodeError) as error:
+        print(f"ERROR: Failed to monitor lifecycle execution: {error}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
