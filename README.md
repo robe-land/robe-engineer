@@ -859,7 +859,8 @@ Current retrieval is limited to:
   `invalid_lock`, and `invalid_completion_event`, respectively; an invalid
   completion event does not hide the invocation. An unreadable running record
   cannot be attributed to a branch and is reported alongside the requested
-  branch's results.
+  branch's results. Failure to enumerate the running-state directory is an
+  error, not an empty result.
 - `execution-status --feature BRANCH`: the same unfinished-invocation report,
   even when an unfinished Git operation prevents `continue`.
 - `status --feature BRANCH --criteria ...`: validity of the current approval.

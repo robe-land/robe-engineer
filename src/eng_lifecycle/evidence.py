@@ -180,7 +180,11 @@ def unfinished_executions(
     directory = repo_git_dir / "engineering-lifecycle-running"
     events = repo_git_dir / "engineering-lifecycle-events"
     executions = []
-    for path in sorted(directory.glob("*.json")):
+    try:
+        paths = sorted(path for path in directory.iterdir() if path.match("*.json"))
+    except FileNotFoundError:
+        return executions
+    for path in paths:
         execution_id = path.stem
         if execution_id == current_execution_id:
             continue

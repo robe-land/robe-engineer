@@ -770,6 +770,31 @@ print(json.dumps(report, sort_keys=True))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "recording failed")
 
+    def test_execution_status_reports_directory_access_failure(self) -> None:
+        self.assertEqual(self.start(), 0)
+        args = [
+            "execution-status",
+            "--repo",
+            str(self.repo),
+            "--feature",
+            self.feature,
+        ]
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(main(args), 0)
+        self.assertEqual(json.loads(output.getvalue())["unfinished_executions"], [])
+
+        errors = io.StringIO()
+        with (
+            patch(
+                "eng_lifecycle.evidence.Path.iterdir",
+                side_effect=PermissionError("monitor directory unreadable"),
+            ),
+            redirect_stderr(errors),
+        ):
+            self.assertEqual(main(args), 2)
+        self.assertIn("monitor directory unreadable", errors.getvalue())
+
     @unittest.skipUnless(os.name == "posix", "requires POSIX locks")
     def test_missing_execution_lock_is_reported_explicitly(self) -> None:
         self.assertEqual(self.start(), 0)
