@@ -2283,14 +2283,18 @@ def collect_observability(
         settings = load_config(root).raw.get("observability")
         if settings is None or settings == {"enabled": False}:
             return
-        if settings != {"enabled": True}:
-            raise ValueError(
-                "observability configuration must contain only enabled: true or false"
-            )
+        if (
+            not isinstance(settings, dict)
+            or settings.get("enabled") is not True
+            or set(settings) - {"enabled", "scan_local_sessions"}
+            or type(settings.get("scan_local_sessions", False)) is not bool
+        ):
+            raise ValueError("invalid observability configuration")
         command = [
             sys.executable,
             "-m",
-            "eng_lifecycle.observability",
+            "eng_lifecycle.observability_worker",
+            "enqueue",
             "--repo",
             str(root),
             "--git-directory",
@@ -2302,6 +2306,14 @@ def collect_observability(
         ]
         if feature:
             command.extend(["--feature", feature])
+        if settings.get("scan_local_sessions"):
+            if os.environ.get("ENG_OBSERVABILITY_SCAN_LOCAL_SESSIONS") == "1":
+                command.append("--scan-local-sessions")
+            else:
+                print(
+                    "WARNING: local session scanning is not enabled by the user",
+                    file=sys.stderr,
+                )
         result = subprocess.run(
             command, capture_output=True, text=True, timeout=0.4, check=False
         )

@@ -891,7 +891,7 @@ print(json.dumps(report, sort_keys=True))
     def test_failed_lifecycle_operation_is_preserved_without_session_source(
         self,
     ) -> None:
-        from eng_lifecycle.observability import store_root
+        from eng_lifecycle.observability import fcntl, store_root
 
         self.assertEqual(self.start(), 0)
         config_path = self.repo / ".github" / "lifecycle.json"
@@ -919,7 +919,9 @@ print(json.dumps(report, sort_keys=True))
                     ]
                 )
             self.assertEqual(result, 2)
-            self.assertIn("session source unavailable", errors.getvalue())
+            self.assertIsNotNone(fcntl)
+            with (store_root() / "worker.lock").open("r") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
             records = [
                 json.loads(path.read_text(encoding="utf-8"))
                 for path in (store_root() / "records").glob("*.json")
@@ -931,6 +933,9 @@ print(json.dumps(report, sort_keys=True))
                 and record.get("fields", {}).get("outcome") == "failed"
                 for record in records
             )
+        )
+        self.assertTrue(
+            any(record.get("kind") == "worker-failure" for record in records)
         )
 
     def test_checkpoint_audits_linked_worktree_and_accepts_preserve_disposition(

@@ -327,14 +327,18 @@ automatically deleted, or backed up. The owner is responsible for a protected
 backup, restoration, and an appropriate retention/deletion policy. Loss of the
 machine without a backup remains a loss of evidence.
 
-Session capture is optional and requires the actual session UUID in
-`ENG_OBSERVABILITY_SESSION_ID`. The best-effort Copilot adapter reads that
-user-owned session's local `events.jsonl`; it is not a supported provider
-contract and cannot infer a session from the repository or timestamps. The
-explicit environment association is not independently verified as Work Item
-ownership. Active, interrupted, malformed, rotated, inaccessible, or
-unsupported sources can be incomplete. Subsequent lifecycle invocations
-resume collection from a cursor; repeated source events are not duplicated.
+Session capture is optional. Set `ENG_OBSERVABILITY_SESSION_ID` to select a
+specific session, or explicitly opt in to scanning local sessions by setting
+`"scan_local_sessions": true` alongside `"enabled": true` and setting the
+user-controlled `ENG_OBSERVABILITY_SCAN_LOCAL_SESSIONS=1` environment variable.
+The latter scans owner-controlled local session directories, including sessions
+unrelated to the repository; obtain the user's approval before enabling it. Discovered
+sessions are not associated with a repository or Work Item. Explicit
+environment associations are not independently verified as Work Item
+ownership. The best-effort Copilot adapter reads local `events.jsonl`; it is
+not a supported provider contract. Active, interrupted, malformed, rotated,
+inaccessible, or unsupported sources can be incomplete. Subsequent lifecycle
+invocations resume collection from a cursor; repeated events are not duplicated.
 The adapter records permitted usage, tool and agent metadata, explicit skill
 names, and hashes of recognized knowledge-file paths, not prompts, source
 contents, command arguments, or tool outputs. Usage identifiers are hashed
@@ -342,10 +346,16 @@ before preservation to support deduplication without storing their full values.
 Path hashes and identifiers can themselves be sensitive. Agent, skill and file
 observations do not prove application, conformance, or effectiveness.
 
-Each boundary runs a time-limited collector; a timeout or source problem is
-reported as incomplete and never substitutes for the lifecycle's own evidence.
+Each boundary submits a durable local request and starts an on-demand worker
+when needed. Collection can continue after the lifecycle command returns.
+Requests are kept for retry after interruption or collection failures; a later
+boundary restarts a stopped worker. Pending requests include local repository
+paths and are protected in the private store. The worker can use local CPU and
+I/O while it drains work. A failure or source problem is reported as incomplete
+and never substitutes for the lifecycle's own evidence.
 `eng-lifecycle observability-summary --repo .` summarizes the local store across
-repositories and reports ambiguous revisions rather than guessing. Token
+repositories, pending requests, worker diagnostics, and ambiguous revisions.
+Unexpected worker errors are written to the private `worker.log`. Token
 counters can overlap, provider units and actual billing are not reconciled,
 and completeness is not guaranteed. The portable methodology is documented in
 the [Engineering observability standard](docs/standards/engineering-observability.md).

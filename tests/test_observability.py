@@ -212,6 +212,31 @@ class ObservabilityTest(unittest.TestCase):
         self.run_collection("second")
         self.assertEqual(summary()["kinds"]["tool.execution_start"], 2)
 
+    def test_large_session_validation_does_not_prevent_new_events(self) -> None:
+        from eng_lifecycle.observability import _session_records
+
+        self.write_events(
+            [event("session.start", "start", {"sessionId": SESSION})]
+            + [event("unhandled", str(i), {"padding": "x" * 1000000}) for i in range(5)]
+        )
+        self.run_collection()
+        with self.source.open("a", encoding="utf-8") as file:
+            file.write(
+                json.dumps(event("tool.execution_start", "later", {"toolName": "view"}))
+                + "\n"
+            )
+        clock = [0]
+
+        def tick() -> float:
+            clock[0] += 1
+            return float(clock[0])
+
+        with patch("eng_lifecycle.observability.time.monotonic", side_effect=tick):
+            _session_records(
+                SESSION, store_root() / "records", store_root() / "cursors", 4
+            )
+        self.assertEqual(summary()["kinds"]["tool.execution_start"], 1)
+
     def test_session_directory_symlink_is_rejected(self) -> None:
         self.write_events([event("session.start", "start", {"sessionId": SESSION})])
         target = self.session.with_name("moved")
@@ -219,6 +244,38 @@ class ObservabilityTest(unittest.TestCase):
         self.session.symlink_to(target, target_is_directory=True)
         warnings = self.run_collection()
         self.assertTrue(any("PermissionError" in warning for warning in warnings))
+
+    def test_local_session_scan_collects_without_implying_association(self) -> None:
+        other = "22345678-1234-4234-8234-123456789abc"
+        self.write_events([event("session.start", "start-a", {"sessionId": SESSION})])
+        other_dir = self.session.parent / other
+        other_dir.mkdir()
+        (other_dir / "events.jsonl").write_text(
+            json.dumps(event("session.start", "start-b", {"sessionId": other})) + "\n"
+        )
+        with patch.dict(os.environ, {"ENG_OBSERVABILITY_SESSION_ID": SESSION}):
+            collect(self.repo, self.git, None, "scan-1", "after", 60, True)
+            collect(self.repo, self.git, None, "scan-2", "after", 60, True)
+        records = [
+            json.loads(path.read_text())
+            for path in (store_root() / "records").glob("*.json")
+        ]
+        sessions = {
+            item["source_session_id"]
+            for item in records
+            if item.get("kind") == "session.start"
+        }
+        self.assertEqual(sessions, {SESSION, other})
+        collections = [item for item in records if item.get("kind") == "collection"]
+        self.assertTrue(
+            all(item["fields"]["session_id"] is None for item in collections)
+        )
+        self.assertTrue(
+            all(
+                item["fields"]["session_association"] == "unavailable"
+                for item in collections
+            )
+        )
 
     def test_lifecycle_backfill_progresses_alongside_session_collection(self) -> None:
         directory = self.git / "engineering-lifecycle-events"
@@ -236,10 +293,10 @@ class ObservabilityTest(unittest.TestCase):
                 clock[0] += 0.08
             _write_record(path, record)
 
-        def collect_session(*args: object) -> tuple[bool, int]:
+        def collect_session(*args: object) -> tuple[bool, int, int]:
             sessions.append(args)
             clock[0] += 0.3
-            return True, 0
+            return True, 0, 0
 
         with (
             patch(
@@ -297,6 +354,36 @@ class ObservabilityTest(unittest.TestCase):
         self.assertEqual(lifecycle["fields"]["outcome"], "failed")
         self.assertNotIn("sensitive failure output", json.dumps(data))
 
+    def test_integration_event_preserves_interruption_correlations(self) -> None:
+        from eng_lifecycle.observability import _lifecycle_record
+
+        source = self.git / "integration-events" / "integration" / "event.json"
+        source.parent.mkdir(parents=True)
+        source.write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "event_type": "interruption_recovered",
+                    "details": {
+                        "previous_execution_id": "execution-1",
+                        "previous_phase": "verify",
+                        "completion_event_missing": True,
+                        "sensitive": "not preserved",
+                    },
+                }
+            )
+        )
+        record = _lifecycle_record(source, self.git, "repository")
+        self.assertEqual(record["kind"], "integration-events")
+        self.assertEqual(
+            record["fields"]["details"],
+            {
+                "previous_execution_id": "execution-1",
+                "previous_phase": "verify",
+                "completion_event_missing": True,
+            },
+        )
+
     def test_insecure_destination_and_malformed_source_are_visible(self) -> None:
         self.write_events([event("session.start", "start", {"sessionId": SESSION})])
         self.run_collection()
@@ -304,9 +391,33 @@ class ObservabilityTest(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.run_collection("second")
         store_root().chmod(0o700)
-        self.source.write_text("{bad json}\n", encoding="utf-8")
+        self.source.write_text(
+            "{bad json}\n"
+            + json.dumps(event("tool.execution_start", "later", {"toolName": "view"}))
+            + "\n",
+            encoding="utf-8",
+        )
         warnings = self.run_collection("third")
-        self.assertTrue(any("session source unavailable" in item for item in warnings))
+        self.assertTrue(any("source gaps" in item for item in warnings))
+        report = summary()
+        self.assertEqual(report["kinds"]["source-gap"], 1)
+        self.assertEqual(report["kinds"]["tool.execution_start"], 1)
+
+    def test_oversized_event_records_gap_and_preserves_later_events(self) -> None:
+        self.source.write_text(
+            "x" * (4 * 1024 * 1024 + 128)
+            + "\n"
+            + json.dumps(event("tool.execution_start", "later", {"toolName": "view"}))
+            + "\n",
+            encoding="utf-8",
+        )
+        self.assertTrue(
+            any("source gaps" in warning for warning in self.run_collection())
+        )
+        self.run_collection("second")
+        report = summary()
+        self.assertEqual(report["kinds"]["source-gap"], 1)
+        self.assertEqual(report["kinds"]["tool.execution_start"], 1)
 
     def test_collector_timeout_is_warning_only(self) -> None:
         errors = io.StringIO()
@@ -326,6 +437,85 @@ class ObservabilityTest(unittest.TestCase):
                 collect_observability(self.repo, "feature/test", "id", "after")
             )
         self.assertIn("timed out", errors.getvalue())
+
+    def test_local_scan_requires_user_opt_in(self) -> None:
+        settings = SimpleNamespace(
+            raw={"observability": {"enabled": True, "scan_local_sessions": True}}
+        )
+        with (
+            patch("eng_lifecycle.cli.load_config", return_value=settings),
+            patch("eng_lifecycle.cli.git_dir", return_value=self.git),
+            patch(
+                "eng_lifecycle.cli.subprocess.run",
+                return_value=SimpleNamespace(stderr="", returncode=0),
+            ) as run,
+            patch.dict(os.environ, {"ENG_OBSERVABILITY_SCAN_LOCAL_SESSIONS": "0"}),
+        ):
+            collect_observability(self.repo, None, "first", "after")
+            self.assertNotIn("--scan-local-sessions", run.call_args.args[0])
+            with patch.dict(os.environ, {"ENG_OBSERVABILITY_SCAN_LOCAL_SESSIONS": "1"}):
+                collect_observability(self.repo, None, "second", "after")
+            self.assertIn("--scan-local-sessions", run.call_args.args[0])
+
+    def test_worker_preserves_failed_request_for_retry(self) -> None:
+        from eng_lifecycle import observability, observability_worker
+
+        root = store_root()
+        observability._private_directory(root)
+        pending = root / "pending"
+        observability._private_directory(pending)
+        request = pending / "request.json"
+        observability._atomic_file(request, b'{"schema":1}', replace=False)
+        with patch(
+            "eng_lifecycle.observability_worker._process",
+            side_effect=RuntimeError("test collection failure"),
+        ):
+            descriptor = observability_worker._lock_file(root, "worker.lock")
+            observability.fcntl.flock(descriptor, observability.fcntl.LOCK_EX)
+            observability_worker.drain(descriptor)
+        self.assertTrue(request.exists())
+        self.assertEqual(summary()["pending_requests"], 1)
+        self.assertEqual(summary()["latest_worker_result"]["kind"], "worker-failure")
+        with patch("eng_lifecycle.observability_worker._process", return_value=[]):
+            descriptor = observability_worker._lock_file(root, "worker.lock")
+            observability.fcntl.flock(descriptor, observability.fcntl.LOCK_EX)
+            observability_worker.drain(descriptor)
+        self.assertFalse(request.exists())
+        self.assertEqual(summary()["pending_requests"], 0)
+        self.assertEqual(summary()["latest_worker_result"]["kind"], "worker-result")
+
+    def test_contended_requests_are_drained_by_later_worker(self) -> None:
+        from eng_lifecycle import observability, observability_worker
+
+        self.write_events([event("session.start", "start", {"sessionId": SESSION})])
+        root = store_root()
+        observability._private_directory(root)
+        descriptor = observability_worker._lock_file(root, "worker.lock")
+        observability.fcntl.flock(descriptor, observability.fcntl.LOCK_EX)
+        request = {
+            "schema": 1,
+            "repository": str(self.repo),
+            "git_directory": str(self.git),
+            "feature": None,
+            "execution_id": "first",
+            "boundary": "after",
+            "session_id": SESSION,
+            "scan_local_sessions": False,
+        }
+        try:
+            observability_worker.enqueue(request)
+            self.assertEqual(summary()["pending_requests"], 1)
+        finally:
+            os.close(descriptor)
+        worker = observability_worker.enqueue({**request, "execution_id": "second"})
+        with (root / "worker.lock").open("r") as lock:
+            observability.fcntl.flock(lock, observability.fcntl.LOCK_EX)
+        self.assertIsNotNone(worker)
+        worker.wait(timeout=10)
+        report = summary()
+        self.assertEqual(report["pending_requests"], 0)
+        self.assertEqual(report["kinds"]["collection"], 2)
+        self.assertEqual(report["kinds"]["worker-result"], 2)
 
     def test_scoped_fixture_survives_repeat_and_restore(self) -> None:
         events = [event("session.start", "start", {"sessionId": SESSION})]
