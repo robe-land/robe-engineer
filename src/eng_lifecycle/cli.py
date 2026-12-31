@@ -2030,6 +2030,24 @@ def cmd_verify_protection(args: argparse.Namespace) -> int:
     return 1 if report["status"] == "exception" else 0
 
 
+def cmd_observability_summary(args: argparse.Namespace) -> int:
+    from .observability import summary
+
+    try:
+        print(json_text(summary()))
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        UnicodeError,
+        json.JSONDecodeError,
+    ) as error:
+        raise LifecycleError(
+            f"Unable to read observability evidence: {error}"
+        ) from error
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="eng-lifecycle")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -2080,6 +2098,12 @@ def build_parser() -> argparse.ArgumentParser:
     execution_status.add_argument("--repo", default=".")
     execution_status.add_argument("--feature", required=True)
     execution_status.set_defaults(handler=cmd_execution_status)
+
+    observability_summary = sub.add_parser(
+        "observability-summary", help="Summarize locally preserved evidence"
+    )
+    observability_summary.add_argument("--repo", default=".")
+    observability_summary.set_defaults(handler=cmd_observability_summary)
 
     checkpoint = sub.add_parser("checkpoint")
     checkpoint.add_argument("--repo", default=".")
@@ -2252,6 +2276,53 @@ def execute(args: argparse.Namespace, started_at: str, started: float) -> int:
     return result
 
 
+def collect_observability(
+    root: Path, feature: str | None, execution_id: str, boundary: str
+) -> None:
+    try:
+        settings = load_config(root).raw.get("observability")
+        if settings is None or settings == {"enabled": False}:
+            return
+        if settings != {"enabled": True}:
+            raise ValueError(
+                "observability configuration must contain only enabled: true or false"
+            )
+        command = [
+            sys.executable,
+            "-m",
+            "eng_lifecycle.observability",
+            "--repo",
+            str(root),
+            "--git-directory",
+            str(git_dir(root)),
+            "--execution-id",
+            execution_id,
+            "--boundary",
+            boundary,
+        ]
+        if feature:
+            command.extend(["--feature", feature])
+        result = subprocess.run(
+            command, capture_output=True, text=True, timeout=0.4, check=False
+        )
+        if result.stderr:
+            print(f"WARNING: {result.stderr.strip()}", file=sys.stderr)
+        if result.returncode != 0 and not result.stderr:
+            print(
+                "WARNING: observability collector failed without diagnostics",
+                file=sys.stderr,
+            )
+    except subprocess.TimeoutExpired:
+        print(
+            "WARNING: observability collection timed out and is incomplete",
+            file=sys.stderr,
+        )
+    except (LifecycleError, GitError, OSError, UnicodeError, ValueError) as error:
+        print(
+            f"WARNING: observability collection unavailable: {error}", file=sys.stderr
+        )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -2266,7 +2337,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         with monitor_execution(
             git_dir(root), args.execution_id, args.command, root, feature, started_at
         ):
-            return execute(args, started_at, started)
+            collect_observability(root, feature, args.execution_id, "before")
+            try:
+                return execute(args, started_at, started)
+            finally:
+                collect_observability(root, feature, args.execution_id, "after")
     except (LifecycleError, GitError, OSError, UnicodeError) as error:
         print(f"ERROR: Failed to monitor lifecycle execution: {error}", file=sys.stderr)
         return 2

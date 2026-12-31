@@ -1,5 +1,8 @@
 {
   "schema": 1,
+  "observability": {
+    "enabled": true
+  },
   "base": "develop",
   "feature_prefix": "feature/",
   "merge_strategy": "merge",

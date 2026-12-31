@@ -46,6 +46,8 @@ grant permissions, or replace their owning instructions.
 - [docs/decisions/](docs/decisions/): shared engineering decisions.
 - [docs/assessments/](docs/assessments/): dated engineering assessments and performance baselines.
 - [docs/standards/](docs/standards/): reusable engineering and UX standards.
+- [Engineering observability](docs/standards/engineering-observability.md):
+  portable evidence and continuous-improvement principles.
 - [.github/copilot-instructions.md](.github/copilot-instructions.md): persistent repository instructions.
 - [prompts/](prompts/): reusable prompt templates.
 
@@ -305,6 +307,48 @@ Run the required local checks from the repository root:
 The entry point compiles the Python sources and runs the unit suite. The
 lifecycle commit and readiness gates invoke it; verification alone does not
 record approval or authorize integration.
+
+### Engineering evidence preservation
+
+Repositories may opt in with `"observability": {"enabled": true}` in
+`.github/lifecycle.json`. Before and after instrumented lifecycle operations,
+the CLI attempts to preserve allowlisted lifecycle metadata, including failed
+operations and unfinished execution records. Collection is separate from the
+lifecycle outcome: warnings identify missing or incomplete collection, and a
+collector failure does not alter verification or approval.
+
+The local store is `$XDG_STATE_HOME/eng-lifecycle/observability`, or
+`~/.local/state/eng-lifecycle/observability` when `XDG_STATE_HOME` is unset.
+The store directories must be owner-controlled and private; files are
+owner-only. Records are append-oriented and include collection time, source
+identity, version, and a hash of the local repository path. Source corrections
+are retained as separate versions. Evidence is not encrypted, uploaded,
+automatically deleted, or backed up. The owner is responsible for a protected
+backup, restoration, and an appropriate retention/deletion policy. Loss of the
+machine without a backup remains a loss of evidence.
+
+Session capture is optional and requires the actual session UUID in
+`ENG_OBSERVABILITY_SESSION_ID`. The best-effort Copilot adapter reads that
+user-owned session's local `events.jsonl`; it is not a supported provider
+contract and cannot infer a session from the repository or timestamps. The
+explicit environment association is not independently verified as Work Item
+ownership. Active, interrupted, malformed, rotated, inaccessible, or
+unsupported sources can be incomplete. Subsequent lifecycle invocations
+resume collection from a cursor; repeated source events are not duplicated.
+The adapter records permitted usage, tool and agent metadata, explicit skill
+names, and hashes of recognized knowledge-file paths, not prompts, source
+contents, command arguments, or tool outputs. Usage identifiers are hashed
+before preservation to support deduplication without storing their full values.
+Path hashes and identifiers can themselves be sensitive. Agent, skill and file
+observations do not prove application, conformance, or effectiveness.
+
+Each boundary runs a time-limited collector; a timeout or source problem is
+reported as incomplete and never substitutes for the lifecycle's own evidence.
+`eng-lifecycle observability-summary --repo .` summarizes the local store across
+repositories and reports ambiguous revisions rather than guessing. Token
+counters can overlap, provider units and actual billing are not reconciled,
+and completeness is not guaranteed. The portable methodology is documented in
+the [Engineering observability standard](docs/standards/engineering-observability.md).
 
 ### Product visual verification
 
