@@ -419,6 +419,24 @@ class ObservabilityTest(unittest.TestCase):
         self.assertEqual(report["kinds"]["source-gap"], 1)
         self.assertEqual(report["kinds"]["tool.execution_start"], 1)
 
+    def test_nonfinite_usage_records_gap_and_preserves_later_events(self) -> None:
+        self.write_events(
+            [
+                event(
+                    "session.usage_record",
+                    "invalid",
+                    {"usage": {"model": "model-a", "inputTokens": float("inf")}},
+                ),
+                event("tool.execution_start", "later", {"toolName": "view"}),
+            ]
+        )
+        self.assertTrue(
+            any("source gaps" in warning for warning in self.run_collection())
+        )
+        report = summary()
+        self.assertEqual(report["kinds"]["source-gap"], 1)
+        self.assertEqual(report["kinds"]["tool.execution_start"], 1)
+
     def test_collector_timeout_is_warning_only(self) -> None:
         errors = io.StringIO()
         with (

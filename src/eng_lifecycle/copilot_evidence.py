@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 from typing import Any
 
@@ -20,6 +21,8 @@ def _fields(source: dict[str, Any], names: tuple[str, ...]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key in names:
         value = source.get(key)
+        if type(value) is float and not math.isfinite(value):
+            raise ValueError(f"session event field {key} must be finite")
         if type(value) in (int, float, bool) or value is None:
             if key in source:
                 result[key] = value
