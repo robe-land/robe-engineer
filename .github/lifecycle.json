@@ -1,5 +1,9 @@
 {
   "schema": 1,
+  "observability": {
+    "enabled": true,
+    "scan_local_sessions": true
+  },
   "base": "develop",
   "feature_prefix": "feature/",
   "merge_strategy": "merge",

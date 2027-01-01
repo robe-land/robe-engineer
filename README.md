@@ -46,6 +46,8 @@ grant permissions, or replace their owning instructions.
 - [docs/decisions/](docs/decisions/): shared engineering decisions.
 - [docs/assessments/](docs/assessments/): dated engineering assessments and performance baselines.
 - [docs/standards/](docs/standards/): reusable engineering and UX standards.
+- [Engineering observability](docs/standards/engineering-observability.md):
+  portable evidence and continuous-improvement principles.
 - [.github/copilot-instructions.md](.github/copilot-instructions.md): persistent repository instructions.
 - [prompts/](prompts/): reusable prompt templates.
 
@@ -305,6 +307,112 @@ Run the required local checks from the repository root:
 The entry point compiles the Python sources and runs the unit suite. The
 lifecycle commit and readiness gates invoke it; verification alone does not
 record approval or authorize integration.
+
+### Engineering evidence preservation
+
+Repositories may opt in with `"observability": {"enabled": true}` in
+`.github/lifecycle.json`. Before and after instrumented lifecycle operations,
+the CLI attempts to preserve allowlisted lifecycle metadata, including failed
+operations and unfinished execution records. Collection is separate from the
+lifecycle outcome: warnings identify missing or incomplete collection, and a
+collector failure does not alter verification or approval.
+
+The local store is `$XDG_STATE_HOME/eng-lifecycle/observability`, or
+`~/.local/state/eng-lifecycle/observability` when `XDG_STATE_HOME` is unset.
+The store directories must be owner-controlled and private; files are
+owner-only. Records are append-oriented and include collection time, source
+identity, version, and a hash of the local repository path. Source corrections
+are retained as separate versions. Evidence is not encrypted, uploaded,
+automatically deleted, or backed up. The owner is responsible for a protected
+backup, restoration, and an appropriate retention/deletion policy. Loss of the
+machine without a backup remains a loss of evidence.
+
+Session capture is optional. Set `ENG_OBSERVABILITY_SESSION_ID` to select a
+specific session, or explicitly opt in to scanning local sessions by setting
+`"scan_local_sessions": true` alongside `"enabled": true` and setting the
+user-controlled `ENG_OBSERVABILITY_SCAN_LOCAL_SESSIONS=1` environment variable.
+The latter performs a best-effort scan of owner-controlled local session
+directories, including sessions unrelated to the repository; obtain the user's
+approval before enabling it. Each discovery attempt examines at most 128
+directory entries, after lifecycle evidence collection. A bound-hit warning
+means historical session coverage is incomplete; this scan does not guarantee
+discovery of every pre-existing session directory. Portable directory
+enumeration has no durable cross-process continuation position, so repeated
+scans can revisit the same prefix; later entries may never be discovered. Treat
+this as best-effort sampling, not an exhaustive or fair historical index, and
+do not infer completeness from a successful scan. Discovered sessions are not
+associated with a repository or Work Item. Explicit environment associations
+are retained as unverified, including when scanning is enabled; they do not
+establish Work Item ownership. The best-effort Copilot adapter reads local
+`events.jsonl`; it is
+not a supported provider contract. Active, interrupted, malformed, rotated,
+inaccessible, or unsupported sources can be incomplete. Subsequent lifecycle
+invocations resume collection from a cursor; repeated events are not duplicated.
+The adapter records permitted usage, tool and agent metadata, explicit skill
+names, and hashes of recognized knowledge-file paths, not prompts, source
+contents, command arguments, or tool outputs. Usage identifiers are hashed
+before preservation to support deduplication without storing their full values.
+Path hashes and identifiers can themselves be sensitive. Agent, skill and file
+observations do not prove application, conformance, or effectiveness.
+
+For the Copilot harness, an optional session hook can enqueue collection when a
+session starts, resumes, or ends, independently of lifecycle commands. Set
+`ENG_OBSERVABILITY_SESSION_HOOK=1` in the host environment and install this
+configuration as `.github/hooks/observability.json` only in a trusted, opted-in
+repository, substituting the path to its installed Python environment:
+
+```json
+{
+  "version": 1,
+  "hooks": {
+    "SessionStart": [
+      {"type": "command", "command": "./.venv/bin/python -m eng_lifecycle.copilot_hook", "timeoutSec": 2}
+    ],
+    "SessionEnd": [
+      {"type": "command", "command": "./.venv/bin/python -m eng_lifecycle.copilot_hook", "timeoutSec": 2}
+    ]
+  }
+}
+```
+
+The adapter retains only the hook's session ID, timestamp, event, and
+documented start/end reason; prompts and messages are not retained. The
+reported working directory identifies the host's repository context, not a
+Work Item or necessarily the repository being changed. Hook-reported
+associations are unverified. Support is harness-dependent and must be tested
+in a new session; it is not established by this configuration alone. Hooks
+cannot guarantee final collection after an abrupt host crash or without a later
+eligible session. A queued hook request requires the opt-in still present in
+the environment of the worker processing it.
+
+Each boundary submits a durable local request and starts an on-demand worker
+when needed. Collection can continue after the lifecycle command returns.
+Each worker handles at most four requests and inspects at most 128 queue entries
+per request lookup. New requests and failed-request retries use separate
+directories and are selected in alternating order. Failed retries move to a
+next-generation queue and are promoted after the current retry queue is
+exhausted, so a persistent failing prefix cannot indefinitely block later
+retries. A worker exits with any remaining backlog, which a later boundary
+resumes.
+Each collection has a two-second budget, processes lifecycle sources through a
+rotating 16-shard cursor with per-source version markers, and preserves
+incomplete status for later collection.
+Opted-in local-session scanning advances one resumable session slice per
+discovered session. Pending requests include local repository paths and are
+protected in the private store. The worker can use local CPU and I/O while it
+drains work. A failure or source problem is reported as incomplete and never
+substitutes for the lifecycle's own evidence.
+Before retrying a scan, the worker rechecks the repository setting and the
+user opt-in inherited at worker launch; removing either prevents a later worker
+from running an earlier queued scan. Repository permission is also rechecked
+between session chunks. Environment changes do not propagate to an already-running
+process; disable the repository setting to stop its subsequent scan chunks.
+`eng-lifecycle observability-summary --repo .` summarizes the local store across
+repositories, pending requests, worker diagnostics, and ambiguous revisions.
+Unexpected worker errors are written to the private `worker.log`. Token
+counters can overlap, provider units and actual billing are not reconciled,
+and completeness is not guaranteed. The portable methodology is documented in
+the [Engineering observability standard](docs/standards/engineering-observability.md).
 
 ### Product visual verification
 

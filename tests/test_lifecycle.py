@@ -888,6 +888,56 @@ print(json.dumps(report, sort_keys=True))
         self.assertEqual(event["outcome"], "failed")
         self.assertGreaterEqual(event["duration_seconds"], 0)
 
+    def test_failed_lifecycle_operation_is_preserved_without_session_source(
+        self,
+    ) -> None:
+        from eng_lifecycle.observability import fcntl, store_root
+
+        self.assertEqual(self.start(), 0)
+        config_path = self.repo / ".github" / "lifecycle.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["observability"] = {"enabled": True}
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        with patch.dict(
+            os.environ,
+            {
+                "XDG_STATE_HOME": str(self.base / "state"),
+                "ENG_OBSERVABILITY_SESSION_ID": "invalid",
+            },
+        ):
+            errors = io.StringIO()
+            with redirect_stderr(errors):
+                result = main(
+                    [
+                        "checkpoint",
+                        "--repo",
+                        str(self.repo),
+                        "--feature",
+                        self.feature,
+                        "--next-action",
+                        "continue",
+                    ]
+                )
+            self.assertEqual(result, 2)
+            self.assertIsNotNone(fcntl)
+            with (store_root() / "worker.lock").open("r") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            records = [
+                json.loads(path.read_text(encoding="utf-8"))
+                for path in (store_root() / "records").glob("*.json")
+            ]
+        self.assertTrue(
+            any(
+                record.get("source") == "lifecycle-json-v1"
+                and record.get("fields", {}).get("command") == "checkpoint"
+                and record.get("fields", {}).get("outcome") == "failed"
+                for record in records
+            )
+        )
+        self.assertTrue(
+            any(record.get("kind") == "worker-failure" for record in records)
+        )
+
     def test_checkpoint_audits_linked_worktree_and_accepts_preserve_disposition(
         self,
     ) -> None:
