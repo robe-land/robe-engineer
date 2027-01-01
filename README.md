@@ -336,7 +336,11 @@ directories, including sessions unrelated to the repository; obtain the user's
 approval before enabling it. Each discovery attempt examines at most 128
 directory entries, after lifecycle evidence collection. A bound-hit warning
 means historical session coverage is incomplete; this scan does not guarantee
-discovery of every pre-existing session directory. Discovered sessions are not
+discovery of every pre-existing session directory. Portable directory
+enumeration has no durable cross-process continuation position, so repeated
+scans can revisit the same prefix; later entries may never be discovered. Treat
+this as best-effort sampling, not an exhaustive or fair historical index, and
+do not infer completeness from a successful scan. Discovered sessions are not
 associated with a repository or Work Item. Explicit environment associations
 are retained as unverified, including when scanning is enabled; they do not
 establish Work Item ownership. The best-effort Copilot adapter reads local
