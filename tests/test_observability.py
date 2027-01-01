@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import nullcontext, redirect_stderr
 from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
@@ -276,6 +276,29 @@ class ObservabilityTest(unittest.TestCase):
                 item["fields"]["session_association"] == "unavailable"
                 for item in collections
             )
+        )
+
+    def test_local_session_scan_reports_bounded_historical_coverage(self) -> None:
+        self.write_events([])
+        for session_id in (
+            "22345678-1234-4234-8234-123456789abc",
+            "32345678-1234-4234-8234-123456789abc",
+        ):
+            session_directory = self.session.parent / session_id
+            session_directory.mkdir()
+            (session_directory / "events.jsonl").write_text("", encoding="utf-8")
+        with (
+            patch(
+                "eng_lifecycle.observability._MAX_LOCAL_SESSION_DIRECTORY_ENTRIES",
+                2,
+            ),
+            patch.dict(os.environ, {"ENG_OBSERVABILITY_SESSION_ID": ""}),
+        ):
+            warnings = collect(
+                self.repo, self.git, None, "bounded-scan", "after", 60, True
+            )
+        self.assertTrue(
+            any("directory scan hit its bound" in warning for warning in warnings)
         )
 
     def test_explicit_session_is_preserved_when_scanning_is_enabled(self) -> None:
@@ -809,7 +832,7 @@ class ObservabilityTest(unittest.TestCase):
             descriptor = observability_worker._lock_file(root, "worker.lock")
             observability.fcntl.flock(descriptor, observability.fcntl.LOCK_EX)
             observability_worker.drain(descriptor)
-        retry = root / "retry" / request.name
+        retry = root / "retry-next" / request.name
         self.assertFalse(request.exists())
         self.assertTrue(retry.exists())
         self.assertEqual(summary()["pending_requests"], 1)
@@ -905,6 +928,66 @@ class ObservabilityTest(unittest.TestCase):
             observability_worker.drain(descriptor)
         self.assertEqual(processed, ["new", "retry", "new", "retry"])
         self.assertEqual(summary()["pending_requests"], 0)
+
+    def test_worker_retry_rotation_prevents_persistent_prefix_starvation(self) -> None:
+        from eng_lifecycle import observability, observability_worker
+
+        root = store_root()
+        observability._private_directory(root)
+        retry = root / "retry"
+        retry_next = root / "retry-next"
+        observability._private_directory(retry)
+        observability._private_directory(retry_next)
+        request = {
+            "schema": 1,
+            "repository": str(self.repo),
+            "git_directory": str(self.git),
+            "feature": None,
+            "boundary": "after",
+            "session_id": None,
+            "scan_local_sessions": False,
+        }
+        for index in range(5):
+            observability._atomic_file(
+                retry / f"request-{index}.json",
+                observability._encoded({**request, "execution_id": f"retry-{index}"}),
+                replace=False,
+            )
+        processed = []
+
+        def process(item: dict[str, object], _root: Path) -> list[str]:
+            execution_id = item["execution_id"]
+            processed.append(execution_id)
+            if execution_id != "retry-4":
+                raise RuntimeError("persistent retry failure")
+            return []
+
+        real_scandir = os.scandir
+
+        def ordered_scandir(path: str | os.PathLike[str]):
+            if Path(path) != retry:
+                return real_scandir(path)
+            with real_scandir(path) as entries:
+                ordered = sorted(entries, key=lambda entry: entry.name)
+            return nullcontext(iter(ordered))
+
+        with (
+            patch("eng_lifecycle.observability_worker.os.scandir", ordered_scandir),
+            patch("eng_lifecycle.observability_worker._process", side_effect=process),
+        ):
+            descriptor = observability_worker._lock_file(root, "worker.lock")
+            observability.fcntl.flock(descriptor, observability.fcntl.LOCK_EX)
+            observability_worker.drain(descriptor)
+            self.assertEqual(processed, ["retry-0", "retry-1", "retry-2", "retry-3"])
+            self.assertTrue((retry / "request-4.json").exists())
+            self.assertEqual(len(list(retry_next.glob("*.json"))), 4)
+
+            descriptor = observability_worker._lock_file(root, "worker.lock")
+            observability.fcntl.flock(descriptor, observability.fcntl.LOCK_EX)
+            observability_worker.drain(descriptor)
+
+        self.assertEqual(processed[-1], "retry-4")
+        self.assertEqual(summary()["pending_requests"], 4)
 
     def test_contended_requests_are_drained_by_later_worker(self) -> None:
         from eng_lifecycle import observability, observability_worker

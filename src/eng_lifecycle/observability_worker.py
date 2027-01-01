@@ -18,6 +18,7 @@ _MAX_QUEUE_ENTRIES_PER_LOOKUP = 128
 _MAX_REQUESTS_PER_DRAIN = 4
 _COLLECTION_SECONDS = 2.0
 _SESSION_SLICE_SECONDS = 1.0
+_SESSION_DISCOVERY_SECONDS = 0.25
 
 
 def _lock_file(root: Path, name: str) -> int:
@@ -37,6 +38,32 @@ def _sync_directory(path: Path) -> None:
         os.fsync(descriptor)
     finally:
         os.close(descriptor)
+
+
+def _directory_has_requests(directory: Path) -> bool:
+    with os.scandir(directory) as entries:
+        for index, entry in enumerate(entries):
+            if entry.name.endswith(".json"):
+                return True
+            if index + 1 >= _MAX_QUEUE_ENTRIES_PER_LOOKUP:
+                return True
+    return False
+
+
+def _rotate_retry_queue(retry: Path, retry_next: Path) -> None:
+    if _directory_has_requests(retry):
+        return
+    examined = 0
+    with os.scandir(retry_next) as entries:
+        for entry in entries:
+            examined += 1
+            if entry.name.endswith(".json"):
+                os.replace(entry.path, retry / entry.name)
+            if examined >= _MAX_QUEUE_ENTRIES_PER_LOOKUP:
+                break
+    if examined:
+        _sync_directory(retry_next)
+        _sync_directory(retry)
 
 
 def enqueue(request: dict[str, Any]) -> subprocess.Popen[bytes] | None:
@@ -122,11 +149,20 @@ def _scan_local_sessions(root: Path, repo: Path) -> list[str]:
         _check_scan_authorization(repo)
         observability.fcntl.flock(collector_fd, observability.fcntl.LOCK_EX)
         try:
-            selected = observability._next_local_session(cursors)
+            deadline = time.monotonic() + _SESSION_SLICE_SECONDS
+            selected, incomplete = observability._next_local_session(
+                cursors,
+                min(deadline, time.monotonic() + _SESSION_DISCOVERY_SECONDS),
+            )
+            if incomplete:
+                warnings.append(
+                    "local session directory scan hit its bound; "
+                    "historical coverage is incomplete"
+                )
             if selected is None:
                 return warnings
             complete, _, gaps = observability._session_records(
-                selected, records, cursors, time.monotonic() + _SESSION_SLICE_SECONDS
+                selected, records, cursors, deadline
             )
         finally:
             observability.fcntl.flock(collector_fd, observability.fcntl.LOCK_UN)
@@ -245,12 +281,19 @@ def drain(worker_fd: int) -> None:
     pending = root / "pending"
     records = root / "records"
     retry = root / "retry"
+    retry_next = root / "retry-next"
     observability._private_directory(records)
     observability._private_directory(pending)
     observability._private_directory(retry)
+    observability._private_directory(retry_next)
     queue_fd = _lock_file(root, "queue.lock")
     attempted: set[str] = set()
     try:
+        observability.fcntl.flock(queue_fd, observability.fcntl.LOCK_EX)
+        try:
+            _rotate_retry_queue(retry, retry_next)
+        finally:
+            observability.fcntl.flock(queue_fd, observability.fcntl.LOCK_UN)
         for _ in range(_MAX_REQUESTS_PER_DRAIN):
             observability.fcntl.flock(queue_fd, observability.fcntl.LOCK_EX)
             turn_path = root / "queue-turn.json"
@@ -327,10 +370,9 @@ def drain(worker_fd: int) -> None:
                     },
                 )
                 observability.fcntl.flock(queue_fd, observability.fcntl.LOCK_EX)
-                if selected_directory == pending:
-                    os.replace(path, retry / path.name)
-                    _sync_directory(pending)
-                    _sync_directory(retry)
+                os.replace(path, retry_next / path.name)
+                _sync_directory(selected_directory)
+                _sync_directory(retry_next)
                 observability.fcntl.flock(queue_fd, observability.fcntl.LOCK_UN)
     finally:
         os.close(queue_fd)

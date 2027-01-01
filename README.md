@@ -331,12 +331,16 @@ Session capture is optional. Set `ENG_OBSERVABILITY_SESSION_ID` to select a
 specific session, or explicitly opt in to scanning local sessions by setting
 `"scan_local_sessions": true` alongside `"enabled": true` and setting the
 user-controlled `ENG_OBSERVABILITY_SCAN_LOCAL_SESSIONS=1` environment variable.
-The latter scans owner-controlled local session directories, including sessions
-unrelated to the repository; obtain the user's approval before enabling it. Discovered
-sessions are not associated with a repository or Work Item. Explicit
-environment associations are retained as unverified, including when scanning
-is enabled; they do not establish Work Item ownership. The best-effort Copilot
-adapter reads local `events.jsonl`; it is
+The latter performs a best-effort scan of owner-controlled local session
+directories, including sessions unrelated to the repository; obtain the user's
+approval before enabling it. Each discovery attempt examines at most 128
+directory entries, after lifecycle evidence collection. A bound-hit warning
+means historical session coverage is incomplete; this scan does not guarantee
+discovery of every pre-existing session directory. Discovered sessions are not
+associated with a repository or Work Item. Explicit environment associations
+are retained as unverified, including when scanning is enabled; they do not
+establish Work Item ownership. The best-effort Copilot adapter reads local
+`events.jsonl`; it is
 not a supported provider contract. Active, interrupted, malformed, rotated,
 inaccessible, or unsupported sources can be incomplete. Subsequent lifecycle
 invocations resume collection from a cursor; repeated events are not duplicated.
@@ -381,16 +385,19 @@ Each boundary submits a durable local request and starts an on-demand worker
 when needed. Collection can continue after the lifecycle command returns.
 Each worker handles at most four requests and inspects at most 128 queue entries
 per request lookup. New requests and failed-request retries use separate
-directories and are selected in alternating order; failures remain durable for
-retry. A worker exits with any remaining backlog, which a later boundary resumes.
+directories and are selected in alternating order. Failed retries move to a
+next-generation queue and are promoted after the current retry queue is
+exhausted, so a persistent failing prefix cannot indefinitely block later
+retries. A worker exits with any remaining backlog, which a later boundary
+resumes.
 Each collection has a two-second budget, processes lifecycle sources through a
 rotating 16-shard cursor with per-source version markers, and preserves
 incomplete status for later collection.
-Opted-in local-session scanning advances one resumable session slice per request.
-Pending requests include local repository paths and are protected in the private
-store. The worker can use local CPU and I/O while it drains work. A failure or
-source problem is reported as incomplete and never substitutes for the
-lifecycle's own evidence.
+Opted-in local-session scanning advances one resumable session slice per
+discovered session. Pending requests include local repository paths and are
+protected in the private store. The worker can use local CPU and I/O while it
+drains work. A failure or source problem is reported as incomplete and never
+substitutes for the lifecycle's own evidence.
 Before retrying a scan, the worker rechecks the repository setting and the
 user opt-in inherited at worker launch; removing either prevents a later worker
 from running an earlier queued scan. Repository permission is also rechecked

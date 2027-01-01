@@ -27,6 +27,7 @@ _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 _VALUE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_. /:+-]{0,255}$")
 _TASK = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$")
 _SESSION_CHUNK_SIZE = 256 * 1024
+_MAX_LOCAL_SESSION_DIRECTORY_ENTRIES = 128
 _LIFECYCLE_SHARDS = 16
 _LIFECYCLE_FIELDS = (
     "schema",
@@ -311,7 +312,7 @@ def _session_directory(path: Path) -> None:
         raise PermissionError("session source directory is not owner-controlled")
 
 
-def _next_local_session(cursors: Path) -> str | None:
+def _next_local_session(cursors: Path, deadline: float) -> tuple[str | None, bool]:
     copilot = Path.home() / ".copilot"
     session_root = copilot / "session-state"
     _session_directory(copilot)
@@ -323,8 +324,15 @@ def _next_local_session(cursors: Path) -> str | None:
         raise TypeError("invalid local session discovery cursor")
     selected = None
     wrapped = None
+    incomplete = False
     with os.scandir(session_root) as entries:
-        for entry in entries:
+        for index, entry in enumerate(entries):
+            if index >= _MAX_LOCAL_SESSION_DIRECTORY_ENTRIES:
+                incomplete = True
+                break
+            if time.monotonic() >= deadline:
+                incomplete = True
+                break
             if not _UUID.fullmatch(entry.name) or not entry.is_dir(
                 follow_symlinks=False
             ):
@@ -335,9 +343,9 @@ def _next_local_session(cursors: Path) -> str | None:
                 selected = entry.name
     selected = selected or wrapped
     if selected is None:
-        return None
+        return None, incomplete
     _atomic_file(cursor_path, _encoded({"schema": 1, "last": selected}), replace=True)
-    return selected
+    return selected, incomplete
 
 
 def _extend_session_hash(
@@ -612,24 +620,9 @@ def collect(
         repository_id = _digest(str(repo.resolve()).encode())
         session_id = os.environ.get("ENG_OBSERVABILITY_SESSION_ID")
         selected_session = session_id
-        if scan_local_sessions and not session_id:
-            try:
-                selected_session = _next_local_session(cursors)
-            except (OSError, ValueError, TypeError, UnicodeError) as error:
-                warnings.append(
-                    f"local session discovery unavailable: {type(error).__name__}"
-                )
-                selected_session = None
-        if not selected_session:
-            warnings.append(
-                "session source unavailable: "
-                + (
-                    "no local session selected"
-                    if scan_local_sessions
-                    else "no explicit session identity"
-                )
-            )
-        else:
+        if not selected_session and not scan_local_sessions:
+            warnings.append("session source unavailable: no explicit session identity")
+        elif selected_session:
             try:
                 complete, _, gaps = _session_records(
                     selected_session, records, cursors, started + seconds / 2
@@ -734,6 +727,48 @@ def collect(
             ),
             replace=True,
         )
+        if scan_local_sessions and not session_id:
+            if time.monotonic() >= deadline:
+                warnings.append(
+                    "local session discovery deferred after lifecycle collection "
+                    "used its time budget"
+                )
+            else:
+                try:
+                    selected_session, discovery_incomplete = _next_local_session(
+                        cursors, deadline
+                    )
+                    if discovery_incomplete:
+                        warnings.append(
+                            "local session directory scan hit its bound; "
+                            "historical coverage is incomplete"
+                        )
+                    if not selected_session:
+                        warnings.append(
+                            "session source unavailable: no local session selected"
+                        )
+                    else:
+                        complete, _, gaps = _session_records(
+                            selected_session, records, cursors, deadline
+                        )
+                        if not complete:
+                            warnings.append(
+                                "session collection is partial and will resume"
+                            )
+                        if gaps:
+                            warnings.append(
+                                f"session collection recorded {gaps} source gaps"
+                            )
+                except (
+                    OSError,
+                    ValueError,
+                    TypeError,
+                    UnicodeError,
+                    json.JSONDecodeError,
+                ) as error:
+                    warnings.append(
+                        f"local session discovery unavailable: {type(error).__name__}"
+                    )
         _write_record(
             records,
             {
@@ -865,7 +900,7 @@ def summary() -> dict[str, Any]:
                 if type(value) is int and value >= 0:
                     token_totals[name] += value
     pending_count = 0
-    for queue_name in ("pending", "retry"):
+    for queue_name in ("pending", "retry", "retry-next"):
         pending = root / queue_name
         if pending.exists():
             _private_directory(pending)
