@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 1020" role="img" aria-labelledby="title description">
   <title id="title">Engineering enablement, reusable agents and skills, and delivery lifecycle</title>
-  <desc id="description">Engineering resources are evaluated and adopted in robe-engineer, separately approved for publication to robe-land/.github, versioned, then installed by consumers from an exact resource tag. A separate candidate-bound feature lifecycle moves from a generated branch through scoped changes, review and readiness, explicit approval, and authorized integration. Native organization agent discovery is deferred.</desc>
+  <desc id="description">Engineering resources are evaluated and adopted in robe-engineer, separately approved for publication to robe-land/.github, versioned, then installed by consumers from an exact resource tag. A separate candidate-bound feature lifecycle moves from a generated branch through scoped changes, review and readiness, explicit approval, and authorized integration. The diagram distinguishes owner-established long-term direction for continuous audience-oriented documentation, selective professional perspectives, and evidence-led automation from current implementation and authorization. Native organization agent discovery is deferred.</desc>
   <defs>
     <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 10 5 0 10z" fill="#64748B"/></marker>
     <symbol id="icon-doc" viewBox="0 0 32 32"><path d="M8 3h11l6 6v20H8zM19 3v7h6M12 16h9M12 21h9M12 26h6"/></symbol>
@@ -16,6 +16,7 @@
       .neutral { fill: #E2E8F0; stroke: #64748B; }
       .teal { fill: #D8F3EE; stroke: #0D9488; }
       .amber { fill: #FFF0C2; stroke: #D97706; }
+      .future { fill: #F8FAFC; stroke: #64748B; stroke-dasharray: 6 5; }
       .head { font-size: 20px; font-weight: 750; }
       .copy { font-size: 14px; fill: #334155; }
       .badge { font-size: 11px; font-weight: 750; letter-spacing: .5px; }
@@ -81,9 +82,14 @@
   <text class="copy" x="1119" y="350">personal agent location</text>
   <text class="badge" x="1119" y="389" fill="#475569">NO AUTO-DISCOVERY / UPDATES</text>
 
-  <path class="dash" d="M943 414V456H1120"/>
+  <path class="dash" d="M943 414V426H1110V462H1120"/>
   <rect x="1120" y="438" width="249" height="48" rx="14" fill="#E2E8F0" stroke="#64748B"/>
   <text class="badge" x="1244" y="468" text-anchor="middle" fill="#475569">NATIVE ORG AGENT DISCOVERY DEFERRED</text>
+  <path class="dash" d="M167 414V438"/>
+  <rect class="card future" x="66" y="438" width="1024" height="64" rx="14"/>
+  <text class="badge" x="86" y="458" fill="#475569">OWNER-ESTABLISHED DIRECTION · NOT CURRENT IMPLEMENTATION</text>
+  <text class="copy" x="86" y="480">Continuous audience-oriented documentation · selective professional perspectives</text>
+  <text class="copy" x="86" y="498">Evidence-led progressive automation requires a separately scoped, authorized increment</text>
 
   <rect class="section" x="38" y="566" width="1364" height="332" rx="22"/>
   <text class="section-title" x="66" y="604">FEATURE DELIVERY · eng-lifecycle · CANDIDATE-BOUND REVIEW AND EXPLICIT APPROVAL</text>
