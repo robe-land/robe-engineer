@@ -672,6 +672,11 @@ def collect(
                         records,
                         _lifecycle_record(path, git_directory, repository_id),
                     )
+                    _atomic_file(
+                        marker,
+                        _encoded({"schema": 1, "source_id": marker.stem}),
+                        replace=False,
+                    )
                 except (
                     OSError,
                     ValueError,
@@ -682,11 +687,6 @@ def collect(
                     warnings.append(
                         f"lifecycle source unavailable: {type(error).__name__}"
                     )
-                _atomic_file(
-                    marker,
-                    _encoded({"schema": 1, "source_id": marker.stem}),
-                    replace=False,
-                )
             except (OSError, ValueError, TypeError, UnicodeError) as error:
                 warnings.append(f"lifecycle source unavailable: {type(error).__name__}")
 

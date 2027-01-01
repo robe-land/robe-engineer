@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from contextlib import nullcontext, redirect_stderr
 from itertools import pairwise
@@ -23,6 +25,39 @@ STAMP = "2026-12-31T19:56:53.341Z"
 
 def event(kind: str, identity: str, data: dict[str, object]) -> dict[str, object]:
     return {"id": identity, "type": kind, "timestamp": STAMP, "data": data}
+
+
+def scoped_fixture_events() -> list[dict[str, object]]:
+    events = [event("session.start", "start", {"sessionId": SESSION})]
+    events.extend(
+        event(
+            "tool.execution_start",
+            f"tool-{i}",
+            {
+                "toolCallId": f"tool-{i}",
+                "toolName": "view",
+            },
+        )
+        for i in range(609)
+    )
+    events.extend(
+        event(
+            "session.usage_record",
+            f"usage-event-{i}",
+            {
+                "usage": {
+                    "model": "model-a",
+                    "inputTokens": 1,
+                    "accounting": {
+                        "usageId": f"usage-{i}",
+                        "sourceSessionId": SESSION,
+                    },
+                },
+            },
+        )
+        for i in range(404)
+    )
+    return events
 
 
 class ObservabilityTest(unittest.TestCase):
@@ -459,6 +494,61 @@ class ObservabilityTest(unittest.TestCase):
         lifecycle = next(item for item in data if item["source"] == "lifecycle-json-v1")
         self.assertEqual(lifecycle["fields"]["outcome"], "failed")
         self.assertNotIn("sensitive failure output", json.dumps(data))
+
+    def test_failed_lifecycle_source_remains_eligible_for_retry(self) -> None:
+        from eng_lifecycle import observability
+
+        execution_id = "b" * 32
+        source = self.git / "engineering-lifecycle-events" / f"{execution_id}.json"
+        source.write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "event_id": "retry-me",
+                    "execution_id": "retry-me",
+                    "command": "review",
+                    "outcome": "failed",
+                    "exit_code": 2,
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.write_events([event("session.start", "start", {"sessionId": SESSION})])
+        write_record = observability._write_record
+
+        def fail_lifecycle_record(directory: Path, record: dict[str, object]) -> None:
+            if record.get("source") == "lifecycle-json-v1":
+                raise OSError("temporary source-store failure")
+            write_record(directory, record)
+
+        with patch(
+            "eng_lifecycle.observability._write_record",
+            side_effect=fail_lifecycle_record,
+        ):
+            warnings = self.run_collection(execution_id)
+        self.assertTrue(
+            any("lifecycle source unavailable" in item for item in warnings)
+        )
+        records = [
+            json.loads(path.read_text())
+            for path in (store_root() / "records").glob("*.json")
+        ]
+        self.assertFalse(
+            any(item.get("source") == "lifecycle-json-v1" for item in records)
+        )
+
+        self.run_collection(execution_id)
+        records = [
+            json.loads(path.read_text())
+            for path in (store_root() / "records").glob("*.json")
+        ]
+        self.assertTrue(
+            any(
+                item.get("source") == "lifecycle-json-v1"
+                and item.get("fields", {}).get("event_id") == "retry-me"
+                for item in records
+            )
+        )
 
     def test_integration_event_preserves_interruption_correlations(self) -> None:
         from eng_lifecycle.observability import _lifecycle_record
@@ -1023,36 +1113,7 @@ class ObservabilityTest(unittest.TestCase):
         self.assertEqual(report["kinds"]["worker-result"], 2)
 
     def test_scoped_fixture_survives_repeat_and_restore(self) -> None:
-        events = [event("session.start", "start", {"sessionId": SESSION})]
-        events.extend(
-            event(
-                "tool.execution_start",
-                f"tool-{i}",
-                {
-                    "toolCallId": f"tool-{i}",
-                    "toolName": "view",
-                },
-            )
-            for i in range(609)
-        )
-        events.extend(
-            event(
-                "session.usage_record",
-                f"usage-event-{i}",
-                {
-                    "usage": {
-                        "model": "model-a",
-                        "inputTokens": 1,
-                        "accounting": {
-                            "usageId": f"usage-{i}",
-                            "sourceSessionId": SESSION,
-                        },
-                    },
-                },
-            )
-            for i in range(404)
-        )
-        self.write_events(events)
+        self.write_events(scoped_fixture_events())
         self.assertEqual(self.run_collection(), [])
         self.assertEqual(self.run_collection("second"), [])
         report = summary()
@@ -1069,6 +1130,53 @@ class ObservabilityTest(unittest.TestCase):
             restored_report["usage_records_by_model"], report["usage_records_by_model"]
         )
         self.assertEqual(restored_report["kinds"], report["kinds"])
+
+    def test_scoped_fixture_foreground_collection_p95(self) -> None:
+        from eng_lifecycle import observability, observability_worker
+
+        subprocess.run(
+            ["git", "init", "--quiet", str(self.repo)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        self.write_events(scoped_fixture_events())
+        config = self.repo / ".github" / "lifecycle.json"
+        config.parent.mkdir()
+        settings = json.loads(
+            (Path(__file__).parents[1] / ".github" / "lifecycle.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        settings["observability"] = {"enabled": True}
+        config.write_text(json.dumps(settings), encoding="utf-8")
+
+        latencies = []
+        for index in range(20):
+            started = time.perf_counter()
+            collect_observability(self.repo, "feature/test", f"{index:032x}", "after")
+            latencies.append(time.perf_counter() - started)
+
+            descriptor = observability_worker._lock_file(store_root(), "worker.lock")
+            try:
+                observability.fcntl.flock(descriptor, observability.fcntl.LOCK_EX)
+            finally:
+                os.close(descriptor)
+
+        p95 = sorted(latencies)[math.ceil(0.95 * len(latencies)) - 1]
+        print(
+            f"Scoped fixture foreground collection p95: {p95:.6f}s "
+            f"over {len(latencies)} runs"
+        )
+        self.assertLessEqual(
+            p95,
+            1.0,
+            f"foreground collection p95 was {p95:.6f}s over {len(latencies)} runs",
+        )
+        report = summary()
+        self.assertEqual(report["kinds"]["tool.execution_start"], 609)
+        self.assertEqual(report["usage_records_by_model"], {"model-a": 404})
+        self.assertEqual(report["pending_requests"], 0)
 
 
 if __name__ == "__main__":
