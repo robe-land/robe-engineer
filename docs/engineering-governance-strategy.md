@@ -111,6 +111,40 @@ security, data, Responsible AI, observability, and quality engineering
 practices based on demonstrated needs and operating experience. Phase 3
 describes direction, not a commitment or prerequisite for RobēGames.
 
+## Future knowledge and orchestration direction
+
+Owner-established objectives for continuous documentation and role-oriented
+engineering support are long-term direction, not additional Phase 1 release
+gates. The [engineering information architecture](./architecture/engineering-information.md)
+records the related information ownership, provenance, privacy, and
+technology-selection boundaries.
+
+Maintain product and engineering knowledge in its owning repository and
+prefer one authoritative source with appropriately derived audience views.
+Assess documentation impact proportionately, including an explicit no-impact
+disposition where justified. Generate or synchronize information
+deterministically where it solves a demonstrated problem; AI-assisted
+interpretation or explanation should cite its sources and receive review
+appropriate to risk. A generated view, instruction read, or inferred status
+does not become authority or prove application.
+
+Use professional perspectives and adopted agents or skills selectively and
+compositionally. They consume and cite authoritative information; they do
+not maintain competing product state, requirements, decisions, or evidence.
+Prefer deterministic mechanisms for stable repeatable work and invoke an
+agent when interpretation or judgment adds value. Do not assume one agent per
+profession, continuous operation, or delegation by default. Preserve human
+authority over consequential decisions, scope changes, security and privacy
+authorization, destructive actions, and acceptance. Surface meaningful
+failures and exceptions rather than inferring success.
+
+These objectives are tracked separately in [#61](https://github.com/robe-land/robe-engineer/issues/61)
+and [#62](https://github.com/robe-land/robe-engineer/issues/62). Evaluate
+effectiveness and recurring needs empirically before proposing broader
+automation. Neither objective authorizes a documentation platform,
+always-on agent, new lifecycle enforcement, or implementation of its
+long-term sequence.
+
 ## Existing authoritative practices
 
 This strategy consolidates direction; it does not duplicate or supersede
@@ -118,6 +152,8 @@ accepted sources:
 
 - [Lifecycle integration](./decisions/lifecycle-integration.md) and the
   [engineering lifecycle guide](../README.md#engineering-lifecycle-cli).
+- [Engineering information architecture](./architecture/engineering-information.md)
+  for owner-established long-term information direction and its boundaries.
 - [Branch protection](./decisions/branch-protection-policy.md).
 - [Shared-resource ownership and publication](./decisions/shared-resource-publication.md),
   including versioned publication and provenance.
