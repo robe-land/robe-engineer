@@ -10,6 +10,15 @@ describes portfolio direction. The [engineering governance strategy](../engineer
 defines Robe Engineer's delivery maturity phases and current governance
 obligations.
 
+The [engineering information architecture](./engineering-information.md)
+records owner-established long-term direction for durable evidence,
+source ownership, provenance, privacy, and logical analytical views. It does
+not select technology or authorize implementation. The engineering-enablement
+diagram below describes current resource stewardship and candidate-bound
+delivery; it does not imply always-on agents or general lifecycle automation.
+The governance strategy records the separate long-term documentation,
+professional-role, and human-authority boundaries.
+
 ## Diagrams
 
 | View | What it shows |

@@ -9,6 +9,13 @@ its architecture definitions. Treat capability status as evidence-specific:
 an accepted direction does not prove implementation, and conceptual layers
 do not require separate repositories or deployments.
 
+For work concerning durable engineering evidence, documentation discovery,
+or role-oriented agent and automation boundaries, consult the
+[engineering information architecture](../docs/architecture/engineering-information.md)
+and [governance strategy](../docs/engineering-governance-strategy.md).
+These documents distinguish owner-established long-term direction from
+accepted decisions, implemented capabilities, and authorization.
+
 ## Lifecycle command map
 
 Use the repository's `eng-lifecycle` commands for lifecycle operations. The
