@@ -7,7 +7,6 @@ flowchart LR
     install["Consumer opts in<br/>install exact resource tag"]
     source --> evaluate --> approval --> published --> install
     published -. "native organization agent discovery deferred" .-> future["Future option"]
-    source -. "long-term direction; not current capability" .-> direction["Owner-established direction<br/>Continuous audience-oriented documentation<br/>Selective professional perspectives<br/>Evidence-led automation needs separate authorization"]
   end
 
   subgraph delivery["FEATURE DELIVERY · CANDIDATE-BOUND LIFECYCLE"]
@@ -23,8 +22,6 @@ flowchart LR
   classDef engineering fill:#E2E8F0,stroke:#64748B,color:#0F172A;
   classDef lifecycle fill:#D8F3EE,stroke:#0D9488,color:#0F172A;
   classDef approvalClass fill:#FFF0C2,stroke:#D97706,color:#0F172A;
-  classDef futureDirection fill:#F8FAFC,stroke:#64748B,color:#0F172A,stroke-dasharray:5 5;
   class source,evaluate,published,install,future engineering;
   class start,change,review lifecycle;
   class approval,approve,integrate approvalClass;
-  class direction futureDirection;

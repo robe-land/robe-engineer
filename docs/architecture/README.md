@@ -14,11 +14,10 @@ The [engineering information architecture](./engineering-information.md)
 records owner-established long-term direction for durable evidence,
 source ownership, provenance, privacy, and logical analytical views. It does
 not select technology or authorize implementation. The engineering-enablement
-diagram below shows current resource stewardship and candidate-bound delivery,
-plus a dashed callout for owner-established long-term direction. That callout
-does not imply current implementation, always-on agents, or general lifecycle
-automation; the information architecture and governance strategy retain the
-authoritative boundaries.
+diagram below describes current resource stewardship and candidate-bound
+delivery; it does not imply always-on agents or general lifecycle automation.
+The governance strategy records the separate long-term documentation,
+professional-role, and human-authority boundaries.
 
 ## Diagrams
 
@@ -29,7 +28,7 @@ authoritative boundaries.
 | [Email retrieval to persistence](./email-retrieval.svg) ([source](./email-retrieval.mmd)) | Gmail retrieval, normalization, event publication, persistence ownership, and the separate Mailflow application path. |
 | [Local development and observability](./local-development.svg) ([source](./local-development.mmd)) | Isolated Compose environments, emulator, reference consumers, Workbench, and optional tracing. |
 | [Intended GCP deployment](./gcp-target.svg) ([source](./gcp-target.mmd)) | Accepted GCP technology direction, explicitly separated from the local implementation and unresolved operations. |
-| [Engineering enablement and delivery](./engineering-enablement.svg) ([source](./engineering-enablement.mmd)) | Current reusable agent/skill stewardship, opt-in publication, candidate-bound delivery, and explicitly non-implemented long-term direction. |
+| [Engineering enablement and delivery](./engineering-enablement.svg) ([source](./engineering-enablement.mmd)) | Reusable agent/skill stewardship, opt-in publication, and the candidate-bound engineering lifecycle. |
 
 ## Visual key
 
