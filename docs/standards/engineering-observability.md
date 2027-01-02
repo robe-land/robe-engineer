@@ -22,6 +22,20 @@ corrections rather than silently overwriting observations. Evaluate quality,
 cost, productivity, and capability effectiveness only against suitable
 outcomes and with stated limitations.
 
+Engineering processes, governance controls, and abstractions are capabilities
+to evaluate, not assumed benefits. When a decision warrants measurement,
+consider their direct and coordination costs, effectiveness against the
+intended risk or delivery outcome, friction imposed on engineers or native
+platform use, and demonstrated value. Choose evidence appropriate to the
+process: for example, recurring wait or rework, workarounds, support effort,
+avoidable integration burden, defects prevented, or improved delivery
+reliability. Do not treat activity counts, individual performance scores, or
+process completion as proof of value. State attribution limits, use
+before/after comparisons where meaningful, and revise or retire abstractions
+whose costs or friction exceed their demonstrated benefit. This does not
+mandate new telemetry, surveys, scorecards, or governance gates; collect only
+the smallest authorized evidence needed for a concrete improvement decision.
+
 Collect only authorized metadata. Exclude prompts, source contents, tool
 arguments and outputs, credentials, and personal details by default. Even
 identifiers, timestamps, and path hashes can be sensitive; apply access,

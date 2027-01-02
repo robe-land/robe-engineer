@@ -35,6 +35,59 @@ is authoritative for portfolio direction; this document remains authoritative
 for Robe Engineer's maturity phases and governance obligations.
 This strategy creates no repository, deployment, or service boundary.
 
+## Emerging engineering tenets
+
+The following owner-articulated tenets refine the five established principles
+above. They are strategic guidance for engineering judgment, not twelve new
+mandatory controls, lifecycle gates, or a compliance checklist.
+
+| Emerging tenet | Relationship to the established strategy |
+| --- | --- |
+| Vision before execution | Establish the intended user and organizational outcome before selecting a solution or beginning work. |
+| Ownership over risk transfer | Retain accountability for decisions and outcomes; a vendor or external service does not remove responsibility. |
+| Composition over recreation | Build differentiated capabilities and compose suitable established components rather than rebuilding commodity platforms. |
+| Evidence over narrative | Prefer observable engineering and product evidence over unsupported claims, political capital, or schedule narratives. |
+| Enablement over bureaucracy | Make governance and internal platforms useful to delivery, self-service, and troubleshooting; keep controls proportionate. |
+| Transparency over opaque abstraction | Favor inspectable requirements, contracts, tooling, and failure behavior over unexplained mandatory dependencies. |
+| Expertise over hierarchy | Let relevant engineering expertise inform technical decisions; management should remove constraints and account for engineering evidence. |
+| Evolution over perfection | Deliver bounded improvements, learn from their outcomes, and refine rather than waiting for speculative completeness. |
+| Institutional learning over rediscovery | Preserve reusable decisions, evidence, and lessons in their authoritative homes so later work can build on them. |
+| Automation over administration | Automate stable, repeatable work where it reduces effort or error while preserving human judgment and authorization where needed. |
+| Lifecycle economics over initial cost | Consider integration, contractual, security, operational, coordination, migration, and exit costs over a capability's useful life. |
+| Outcomes over process compliance | Evaluate process by the useful outcomes it supports; process completion alone is not evidence of value. |
+
+These tenets complement risk-proportionate governance, production-quality by
+design, progressive maturity, learning through delivery, and intentional
+reuse. They do not displace existing review, readiness, owner-approval, or
+authorization requirements. Governance and engineering abstractions are
+themselves subject to evidence-based improvement; see
+[Engineering observability and continuous improvement](./standards/engineering-observability.md).
+
+## Lessons from enterprise engineering
+
+The owner has described enterprise engineering experience in which vendor
+dependencies and internal governance sometimes imposed costs or constraints
+without sufficient technical value. Apply those lessons as context for
+Robe Land's independent engineering approach, not as a blanket criticism of
+healthcare enterprises, commercial vendors, or project management.
+
+- Vendor dependencies can add integration, contractual, security,
+  operational, and organizational coordination costs. Political capital
+  should not substitute for technical merit or lifecycle evidence.
+- Governance and internal platforms should not unnecessarily obstruct native
+  platform capabilities or impose opaque, mandatory dependencies. Prefer
+  transparent requirements, inspectable tools, self-service troubleshooting,
+  and proportionate automated controls.
+- Engineering processes should be owned and driven by people with the
+  expertise and accountability to execute them. Planning and management
+  should remove constraints and respond to engineering evidence rather than
+  prioritize narratives or arbitrary timelines.
+
+Governance processes and abstractions should be evaluated for their cost,
+effectiveness, friction, and demonstrated value using suitable evidence.
+This is a continuous-improvement objective, not a new instrumentation,
+reporting, or approval gate.
+
 ## Phase 1 — Disciplined, production-quality delivery
 
 Phase 1 supports RobēGames as the first production product. The following
