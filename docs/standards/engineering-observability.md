@@ -36,6 +36,14 @@ whose costs or friction exceed their demonstrated benefit. This does not
 mandate new telemetry, surveys, scorecards, or governance gates; collect only
 the smallest authorized evidence needed for a concrete improvement decision.
 
+## Confirmed execution evidence
+
+An `eng-lifecycle commit` created RobēGames candidate `f48adb85c890bee0b1b64bf09f2cd7530acac897`; verification and commit-hook exit codes were both zero. Copilot then attempted to emit a host sentinel using Bash-style `$?`. Fish rejected the expression and specified `$status` as its exit-status variable. The lifecycle operation succeeded; the later host instrumentation failed. This confirms one failure mechanism only and does not explain other tool failures or retries without separate evidence.
+
+For owner consideration only, VS Code's completed and verified local Agent Host shell selection is documented in [issue #315395](https://github.com/microsoft/vscode/issues/315395). On Linux, `terminal.integrated.agentHostProfile.linux` can select Bash for the local Agent Host without changing `terminal.integrated.defaultProfile.linux` or the interactive Fish shell. Confirm that the affected tool runs through this local Agent Host before adopting the setting; this work changes no shell or VS Code configuration.
+
+RobeGames [#92](https://github.com/robe-land/robe-app-games/issues/92) also records that an earlier explicit per-game Save recommendation conflicted with the product's established interaction-economy principle. Treat that correction as evidence for evaluating standards application and review effectiveness, not as a reason to add a mandatory gate.
+
 Collect only authorized metadata. Exclude prompts, source contents, tool
 arguments and outputs, credentials, and personal details by default. Even
 identifiers, timestamps, and path hashes can be sensitive; apply access,
